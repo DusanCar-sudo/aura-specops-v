@@ -13,7 +13,7 @@ ZEROFRAME is a native Rust desktop workspace based on Aura Harness. It brings ch
 3. Choose **Models** to configure a provider. Select the game folder in the file panel before asking the agent to edit anything.
 4. Choose **Prototype**, **Level design**, **Playtest** or **Performance**. Each button adds an editable draft. Review it before sending.
 
-The opening artwork features the red-scarfed Ghost Relay courier. Click it to cycle through four scenes. Open **All Skills** and choose **Game Dev** to browse the 24 included workflows. Use **Auto**, **Pin** or **Off** to control what goes into the model prompt. The workflows use your installed engines and tools.
+The opening artwork features the red-scarfed Ghost Relay courier. Click it to cycle through four scenes. Open **All Skills** and choose **Game Dev** to browse the 26 included workflows. Search for `blender` for rigging, animation and export, or `blender-3d-modeling` for procedural geometry with Python. Use **Auto**, **Pin** or **Off** to control what goes into the model prompt. The workflows use your installed engines and tools.
 
 ## Local data
 
