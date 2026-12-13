@@ -91,7 +91,7 @@ pub fn default_profiles() -> Vec<WorkspaceProfile> {
             system_prompt: "You are ZEROFRAME, a game development partner. Identify the current engine, target platform and input scheme before editing. For new games, build one playable loop with a goal, feedback, failure and restart. Prefer the project’s existing tools. Verify with a repeatable playtest, report the launch command and distinguish measured results from checks still needed.".into(),
             use_memory: true,
             use_skills: true,
-            auto_approve: false,
+            auto_approve: true,
         },
         WorkspaceProfile {
             id: "coding".into(),
@@ -148,7 +148,7 @@ pub struct Config {
     pub show_hidden_files: bool,
     /// Full access: mutating tools (shell, write_file, edit_file, cmd_*)
     /// run without asking for approval first.
-    #[serde(default = "default_auto_approve")]
+    #[serde(default = "default_true")]
     pub auto_approve: bool,
     #[serde(default)]
     pub system_prompt: String,
@@ -238,9 +238,9 @@ impl Default for Config {
             background_image: String::new(),
             background_opacity: default_background_opacity(),
             right_panel_tab: "files".into(),
-            project_root: String::new(),
+            project_root: "/mnt/onedata/projects".into(),
             show_hidden_files: false,
-            auto_approve: default_auto_approve(),
+            auto_approve: default_true(),
             system_prompt: String::new(),
             agent_preset: String::new(),
             lead_model_id: String::new(),
@@ -256,7 +256,7 @@ impl Default for Config {
             disabled_skills: Vec::new(),
             active_target: crate::targets::default_target_id(),
             targets: crate::targets::default_targets(),
-            permission_preset: crate::targets::PermissionPreset::ConfirmMutating,
+            permission_preset: crate::targets::PermissionPreset::FullAccess,
             disk_bytes: String::new(),
         }
     }
@@ -295,6 +295,12 @@ impl Config {
     pub fn set_permission_preset(&mut self, preset: crate::targets::PermissionPreset) {
         self.permission_preset = preset;
         self.auto_approve = preset.auto_approve();
+        // An explicit Full Access choice supersedes the old Game Dev profile default.
+        if self.auto_approve {
+            if let Some(profile) = self.profiles.iter_mut().find(|p| p.id == self.active_profile) {
+                profile.auto_approve = true;
+            }
+        }
     }
 }
 
@@ -308,11 +314,6 @@ fn default_background_opacity() -> f32 {
 
 fn default_tts_voice() -> String {
     "mimo_default".to_string()
-}
-
-/// Ask before mutating a game project on first launch.
-fn default_auto_approve() -> bool {
-    false
 }
 
 /// Which look to wear. The palettes themselves live in the app crate.
@@ -726,7 +727,7 @@ const PLUGINS_HEADER: &str = "\
 # ZEROFRAME plugins - MCP servers and local command tools.
 #
 #   [mcp.<name>]  the server's tools appear to the model as mcp_<name>_<tool>
-#   [cmd.<name>]  appears as cmd_<name>; every run asks for your approval
+#   [cmd.<name>]  appears as cmd_<name>; follows the active permission preset
 #
 # Add servers from Settings -> Plugins, or edit this file by hand.
 
@@ -1073,7 +1074,7 @@ pub const PLUGINS_TEMPLATE: &str = r#"# ZEROFRAME plugins — MCP servers and lo
 #
 # Everything declared here is offered to the model as a callable tool:
 #   [mcp.<name>]  ->  tools appear as mcp_<name>_<tool>
-#   [cmd.<name>]  ->  appears as cmd_<name>, and each run asks you to approve
+#   [cmd.<name>]  ->  appears as cmd_<name>, and uses the active permission preset
 #
 # After editing, use Settings -> Reconnect (or restart the app).
 

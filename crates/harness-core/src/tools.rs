@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub enum ToolExecutor {
     /// Built-in tool shipped with the harness (shell, read, write, ...).
     Builtin(BuiltinTool),
-    /// Local command; requires user approval before each run.
+    /// Local command governed by the active permission preset.
     Command(crate::config::CommandTool),
     /// MCP tool: server name + original tool name on that server.
     Mcp { server: String, tool: String },
@@ -30,10 +30,8 @@ pub struct ToolRegistry {
     by_name: BTreeMap<String, RegisteredTool>,
     /// Built-in names: plugins/MCP can add tools, never shadow the core ones.
     builtins: HashSet<String>,
-    /// Full access mode: mutating tools run without an approval prompt.
-    auto_approve: bool,
-    /// Active permission preset (FullAccess default, ConfirmMutating, ReadOnly).
-    permission: PermissionPreset,
+    /// Cloned registries in running turns follow the same permission changes.
+    permission: tokio::sync::watch::Sender<PermissionPreset>,
     /// Execution target for built-in shell & file tools (Local default).
     target: ExecutionTargetKind,
     /// Folder the built-in tools work in; empty means the process's own.
@@ -43,12 +41,11 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new(auto_approve: bool) -> Self {
         let mut reg = Self {
-            auto_approve,
-            permission: if auto_approve {
+            permission: tokio::sync::watch::Sender::new(if auto_approve {
                 PermissionPreset::FullAccess
             } else {
                 PermissionPreset::ConfirmMutating
-            },
+            }),
             target: ExecutionTargetKind::Local,
             ..Self::default()
         };
@@ -75,21 +72,32 @@ impl ToolRegistry {
     /// with `from_plugins` instead would drop the MCP tools registered into it
     /// after the servers connected.
     pub fn set_auto_approve(&mut self, on: bool) {
-        self.auto_approve = on;
-        self.permission = if on {
+        self.set_permission(if on {
             PermissionPreset::FullAccess
         } else {
             PermissionPreset::ConfirmMutating
-        };
+        });
     }
 
     pub fn set_permission(&mut self, preset: PermissionPreset) {
-        self.permission = preset;
-        self.auto_approve = preset.auto_approve();
+        self.permission.send_if_modified(|current| {
+            let changed = *current != preset;
+            *current = preset;
+            changed
+        });
     }
 
     pub fn permission(&self) -> PermissionPreset {
-        self.permission
+        *self.permission.borrow()
+    }
+
+    pub(crate) fn permission_updates(&self) -> tokio::sync::watch::Receiver<PermissionPreset> {
+        self.permission.subscribe()
+    }
+
+    pub fn reload_plugins(&mut self, plugins: &crate::config::Plugins) {
+        let updated = from_plugins(plugins, self.permission().auto_approve());
+        self.by_name = updated.by_name;
     }
 
     pub fn set_target(&mut self, target: ExecutionTargetKind) {
@@ -129,11 +137,7 @@ impl ToolRegistry {
             .ok_or_else(|| Error::ToolNotFound(name.to_string()))
     }
 
-    /// True when the active permission preset blocks this tool outright (e.g. Read-Only).
-    pub fn is_blocked(&self, name: &str) -> Result<bool> {
-        if !self.permission.is_read_only() {
-            return Ok(false);
-        }
+    pub(crate) fn is_mutating(&self, name: &str) -> Result<bool> {
         Ok(match self.get(name)?.executor {
             ToolExecutor::Builtin(t) => t.needs_approval(),
             ToolExecutor::Command(_) => true,
@@ -141,16 +145,12 @@ impl ToolRegistry {
         })
     }
 
-    /// True when the tool needs an explicit user approval before running.
+    pub fn is_blocked(&self, name: &str) -> Result<bool> {
+        Ok(self.permission().is_read_only() && self.is_mutating(name)?)
+    }
+
     pub fn needs_approval(&self, name: &str) -> Result<bool> {
-        if self.auto_approve || self.permission.is_read_only() {
-            return Ok(false);
-        }
-        Ok(match self.get(name)?.executor {
-            ToolExecutor::Builtin(t) => t.needs_approval(),
-            ToolExecutor::Command(_) => true,
-            ToolExecutor::Mcp { .. } => false,
-        })
+        Ok(self.permission() == PermissionPreset::ConfirmMutating && self.is_mutating(name)?)
     }
 }
 

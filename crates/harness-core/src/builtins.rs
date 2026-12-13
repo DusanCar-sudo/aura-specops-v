@@ -1,7 +1,7 @@
 //! Built-in tools every harness has, no plugins required.
 //!
 //! `shell` is the star: it runs through `/bin/sh` so pipes, globs and
-//! redirects work, and like every mutating tool it waits for user approval.
+//! redirects work. The active permission preset controls mutating calls.
 //! Read-only tools (`read_file`, `list_files`, `grep`, `glob`) run free.
 
 use crate::api::ToolDef;
@@ -48,7 +48,7 @@ impl BuiltinTool {
         }
     }
 
-    /// Mutating tools pause for the user's verdict, like command tools.
+    /// Tools gated by Confirm Mutating and blocked by Read-Only.
     pub fn needs_approval(&self) -> bool {
         matches!(
             self,
@@ -82,10 +82,10 @@ impl BuiltinTool {
 
     fn description(&self) -> &'static str {
         match self {
-            BuiltinTool::Shell => "Run a shell command via /bin/sh (pipes, redirects, globs). Requires approval.",
+            BuiltinTool::Shell => "Run a shell command via /bin/sh (pipes, redirects, globs).",
             BuiltinTool::ReadFile => "Read a text file, with optional 1-based line offset and limit.",
-            BuiltinTool::WriteFile => "Create or overwrite a file with exact content. Requires approval.",
-            BuiltinTool::EditFile => "Replace exact text inside a file. Requires approval.",
+            BuiltinTool::WriteFile => "Create or overwrite a file with exact content.",
+            BuiltinTool::EditFile => "Replace exact text inside a file.",
             BuiltinTool::ListFiles => "List files and directories (optionally recursive).",
             BuiltinTool::Grep => "Search file contents for a regex pattern.",
             BuiltinTool::Glob => "Find files whose path matches a glob pattern (*, ?, **).",

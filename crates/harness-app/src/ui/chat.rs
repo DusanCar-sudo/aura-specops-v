@@ -274,9 +274,73 @@ fn transcript_rows<'a>(messages: &'a [Message], cards: &'a [ToolCard]) -> Vec<Tr
     rows
 }
 
+/// Recreate Ghost Relay's canvas scarf in native egui, between the city and
+/// the transparent courier layer. Coordinates refer to the 1600×900 scene.
+fn paint_courier(ui: &mut Ui, rect: egui::Rect, uv: egui::Rect) {
+    use egui::{pos2, Color32, Rect, Stroke};
+    let painter = ui.painter_at(rect);
+    let map = |x: f32, y: f32| {
+        pos2(
+            rect.left() + (x / 1600.0 - uv.min.x) / uv.width() * rect.width(),
+            rect.top() + (y / 900.0 - uv.min.y) / uv.height() * rect.height(),
+        )
+    };
+    let time = ui.input(|i| i.time) as f32;
+    let silk_x = 1123.582;
+    let silk_y = 208.344;
+    let sx = 493.969 / 575.0;
+    let sy = 196.719 / 229.0;
+    for (len, phase, offset, width, color, edge) in [
+        (475.0_f32, 0.6_f32, -29.0_f32, 20.0_f32, Color32::from_rgb(95,16,27), Color32::from_rgb(159,31,36)),
+        (417.0, 0.3, -45.0, 32.0, Color32::from_rgb(195,23,32), Color32::from_rgb(254,57,40)),
+        (352.0, 0.0, -36.0, 9.0, Color32::from_rgb(130,22,36), Color32::from_rgb(158,24,23)),
+        (363.0, 1.0, 8.0, 8.0, Color32::from_rgb(87,11,25), Color32::from_rgb(175,20,27)),
+    ] {
+        let mut mesh = egui::Mesh::default();
+        let mut top = Vec::new();
+        for i in 0..=64 {
+            let k = i as f32 / 64.0;
+            let x = k * len + 22.0;
+            let y = 94.0 + offset * k + ((k * 7.6 - time * 2.0 + phase).sin() * 27.0
+                + (k * 14.3 - time * 2.38).sin() * 8.0) * k.powf(0.68);
+            let w = width * (1.0 - k.powf(2.3)) * (0.92 + 0.16 * (k * 12.0 - time * 2.0).sin());
+            let a = map(silk_x + x * sx, silk_y + y * sy);
+            let b = map(silk_x + x * sx, silk_y + (y + w) * sy);
+            top.push(a);
+            mesh.colored_vertex(a, color);
+            mesh.colored_vertex(b, color);
+            if i > 0 {
+                let n = (i * 2) as u32;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n, n - 1, n + 1);
+            }
+        }
+        painter.add(mesh);
+        painter.add(egui::Shape::line(top, Stroke::new(0.65, edge)));
+    }
+    let id = ui.make_persistent_id("courier-runner-texture");
+    let texture = ui.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+        let image = egui_extras::image::load_image_bytes(include_bytes!("../../../../assets/courier-runner.webp")).ok()?;
+        let tex = ui.ctx().load_texture("courier-runner", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+        Some(tex)
+    });
+    if let Some(tex) = texture {
+        painter.image(tex.id(), Rect::from_min_max(map(930.973,183.422),map(1463.598,836.328)),
+            Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
+    }
+    if ui.is_rect_visible(rect) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
 fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickAction> {
     use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
-    const SCENES: [(&str, &[u8]); 3] = [
+    const SCENES: [(&str, &[u8]); 4] = [
+        (
+            "COURIER / FIRST LIGHT",
+            include_bytes!("../../../../assets/courier-background.png"),
+        ),
         (
             "NEON NIGHT",
             include_bytes!("../../../../assets/spinner-sky.png"),
@@ -291,7 +355,7 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
         ),
     ];
     let id = ui.make_persistent_id("solaris-scene");
-    let scene = ui.data_mut(|data| data.get_temp::<usize>(id)).unwrap_or(2);
+    let scene = ui.data_mut(|data| data.get_temp::<usize>(id)).unwrap_or(0) % SCENES.len();
     let (label, bytes) = SCENES[scene];
     let width = ui.available_width();
     let cols = if width > 730.0 { 8 } else if width > 327.0 { 4 } else { 2 };
@@ -302,7 +366,7 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Next Solaris scene")
+        .on_hover_text("Click to switch the workspace artwork")
         .clicked()
     {
         ui.data_mut(|data| data.insert_temp(id, (scene + 1) % SCENES.len()));
@@ -325,7 +389,7 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
         let size = tex.size_vec2();
         let scale = (width / size.x).max(height / size.y);
         let span = rect.size() / size / scale;
-        let y = if scene == 2 { 0.62 } else { 0.5 };
+        let y = if scene == 3 { 0.62 } else { 0.5 };
         let top = pos2((1.0 - span.x) * 0.5, (1.0 - span.y) * y);
         painter.image(
             tex.id(),
@@ -333,6 +397,9 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
             Rect::from_min_size(top, span),
             Color32::WHITE,
         );
+        if scene == 0 {
+            paint_courier(ui, rect, Rect::from_min_size(top, span));
+        }
     }
     // The launcher fades the artwork at both edges to keep HUD labels readable.
     let mut mesh = egui::Mesh::default();
@@ -443,13 +510,13 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
         painter.text(
             pos2(right, bottom),
             Align2::RIGHT_CENTER,
-            "QUICK ACCESS  +",
+            "CLICK TO CHANGE SCENE  +",
             FontId::monospace(11.5),
             white,
         );
     }
-    for i in 0..3 {
-        let pt = pos2(rect.center().x + (i as f32 - 1.0) * 29.0, bottom);
+    for i in 0..SCENES.len() {
+        let pt = pos2(rect.center().x + (i as f32 - (SCENES.len() - 1) as f32 * 0.5) * 29.0, bottom);
         painter.rect_filled(
             Rect::from_center_size(pt, vec2(21.0, 3.0)),
             0.0,
@@ -477,7 +544,18 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
             for (col, (title, glyph, action)) in columns.iter_mut().zip(row) {
                 let (r, resp) =
                     col.allocate_exact_size(vec2(col.available_width(), 76.0), Sense::click());
-                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let tip = match *title {
+                    "Prototype" => "Draft a playable game prototype request",
+                    "Level design" => "Draft a level blockout request",
+                    "Playtest" => "Draft a reproducible playtest request",
+                    "Performance" => "Draft a performance investigation request",
+                    "Plan" => "Open the planning workspace",
+                    "Models" => "Choose and configure a model",
+                    "Plugins" => "Browse plugins and integrations",
+                    "Commands" => "Open the command palette",
+                    _ => "Open",
+                };
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
                 let center = r.center_top() + vec2(0.0, 25.0);
                 let hot = resp.hovered() || resp.has_focus();
                 let p = col.painter();

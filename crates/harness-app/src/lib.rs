@@ -173,7 +173,6 @@ pub struct App {
     /// Last background values written to disk.
     pub(crate) bg_saved_image: String,
     pub(crate) bg_saved_opacity: f32,
-    pub(crate) bg_saved_auto_approve: bool,
     /// Popup window state for the plugin browser.
     pub(crate) show_browser: bool,
     /// Right-click rename: the conversation being renamed and its edit buffer.
@@ -384,7 +383,6 @@ impl App {
             bg_blend_active: false,
             bg_saved_image: String::new(),
             bg_saved_opacity: -1.0,
-            bg_saved_auto_approve: false,
             show_browser: false,
             renaming: None,
             rename_buf: String::new(),
@@ -821,15 +819,11 @@ impl App {
             self.config.model_id = prof.model_id.clone();
             self.config.base_url = harness_core::provider::base_url_for(&prof.model_id);
         }
-        self.config.auto_approve = prof.auto_approve;
-        if prof.auto_approve {
-            self.config
-                .set_permission_preset(harness_core::targets::PermissionPreset::FullAccess);
-        } else {
-            self.config
-                .set_permission_preset(harness_core::targets::PermissionPreset::ConfirmMutating);
+        // Switching workspaces must not undo the user's permission choice.
+        if !prof.auto_approve && self.config.effective_permission().auto_approve() {
+            self.config.set_permission_preset(harness_core::targets::PermissionPreset::ConfirmMutating);
+            self.sync_registry_target_and_permission();
         }
-        self.sync_registry_target_and_permission();
         let _ = self.config.save();
         self.status = Some(format!("Profile switched to {}", prof.name));
     }
@@ -839,6 +833,14 @@ impl App {
         let perm = self.config.effective_permission();
         self.registry.set_target(profile.target);
         self.registry.set_permission(perm);
+        if perm != harness_core::targets::PermissionPreset::ConfirmMutating {
+            // The live permission change resolves any pending decision, even in parked chats.
+            for card in self.cards.iter_mut().chain(
+                self.bg_turns.values_mut().flat_map(|turn| turn.cards.iter_mut()),
+            ) {
+                card.needs_approval = false;
+            }
+        }
     }
 
     pub(crate) fn activate_target_by_query(&mut self, query: &str) -> Result<String, String> {
@@ -877,8 +879,11 @@ impl App {
     ) {
         self.config.set_permission_preset(preset);
         self.sync_registry_target_and_permission();
-        let _ = self.config.save();
-        self.status = Some(format!("Permission preset: {}", preset.label()));
+        if let Err(e) = self.config.save() {
+            self.error = Some(format!("Could not save permission preset: {e}"));
+        } else {
+            self.status = Some(format!("Permission preset: {}", preset.label()));
+        }
     }
 
     pub(crate) fn handle_targets_action(&mut self, action: ui::targets::TargetsAction) {
@@ -1498,7 +1503,7 @@ impl App {
     }
 
     fn reconnect(&mut self) {
-        self.registry = tools::from_plugins(&self.plugins, self.config.auto_approve);
+        self.registry.reload_plugins(&self.plugins);
         self.sync_registry_target_and_permission();
         self.boot_mcp();
     }
@@ -2386,6 +2391,9 @@ impl App {
             &project_dir,
             blank_slate,
         );
+        if self.config.effective_permission().auto_approve() {
+            system.push_str("\n\nFull Access is active. For the requested work, use shell and file tools directly without asking for routine tool approval in chat.");
+        }
         if let Some(target_notice) = self.config.active_target_profile().target.prompt_notice() {
             if !system.is_empty() {
                 system.push_str("\n\n");
@@ -2555,10 +2563,8 @@ impl App {
             return;
         }
 
-        // Full tool access for the whole crew.
         self.ensure_mcp_for_work(&task, project_dir_is_usable(&project_dir).then_some(project_dir.as_path()));
         let mut registry = self.registry.clone();
-        registry.set_auto_approve(true);
         if project_dir_is_usable(&project_dir) {
             registry.set_cwd(&project_dir);
         }
@@ -2670,6 +2676,8 @@ impl App {
                         summary,
                         needs_approval,
                     } => {
+                        let needs_approval = needs_approval
+                            && self.registry.permission() == harness_core::targets::PermissionPreset::ConfirmMutating;
                         turn.cards
                             .push(ToolCard::new(call_id, name, summary, needs_approval));
                     }
@@ -2873,6 +2881,8 @@ impl App {
                 summary,
                 needs_approval,
             } => {
+                let needs_approval = needs_approval
+                    && self.registry.permission() == harness_core::targets::PermissionPreset::ConfirmMutating;
                 self.cards
                     .push(ToolCard::new(call_id, name, summary, needs_approval));
             }
@@ -2943,11 +2953,13 @@ impl App {
     }
 
     fn decide(&mut self, call_id: &str, decision: Approval) {
-        if let Some(card) = self.cards.iter_mut().find(|c| c.call_id == call_id) {
-            card.decision = Some(decision.clone());
-        }
+        let Some(card) = self.cards.iter_mut().find(|c| c.call_id == call_id && c.awaiting_approval()) else {
+            return;
+        };
         if let Some(tx) = self.approvals.as_mut() {
-            let _ = tx.try_send(decision);
+            if tx.try_send(decision.clone()).is_ok() {
+                card.decision = Some(decision);
+            }
         }
     }
 
@@ -2993,17 +3005,8 @@ impl App {
                     }
                 }
             }
+            SettingsAction::SetPermission(preset) => self.set_permission_preset(preset),
             SettingsAction::SaveConfig => {
-                self.config.set_permission_preset(if self.config.auto_approve {
-                    harness_core::targets::PermissionPreset::FullAccess
-                } else if self.config.permission_preset
-                    == harness_core::targets::PermissionPreset::ReadOnly
-                {
-                    harness_core::targets::PermissionPreset::ReadOnly
-                } else {
-                    harness_core::targets::PermissionPreset::ConfirmMutating
-                });
-                self.sync_registry_target_and_permission();
                 let wanted_root = if self.config.project_root.trim().is_empty() {
                     std::path::PathBuf::from(".")
                 } else {

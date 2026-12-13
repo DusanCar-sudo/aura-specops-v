@@ -1,13 +1,14 @@
 //! The chat loop: stream an answer, run any tool calls, repeat until `stop`.
 //!
 //! This is the piece that turns `api::stream_chat` (one completion) into a
-//! conversation with plugins. Command tools pause for user approval; MCP tools
+//! conversation with plugins. Command tools follow the selected permission preset. MCP tools
 //! run straight through.
 
 use crate::api::{stream_chat, ChatOptions, Message, StreamEvent, ToolCall};
 use crate::builtins::BuiltinTool;
 use crate::error::{Error, Result};
 use crate::mcp::McpConnection;
+use crate::targets::PermissionPreset;
 use crate::tools::{ToolExecutor, ToolRegistry};
 use futures::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -535,52 +536,50 @@ impl PendingCalls {
     }
 }
 
-/// Run one tool, honouring the approval gate for command tools.
+/// Announce a mutating call only when it reaches the front of the approval queue.
 async fn execute_tool(
     registry: &ToolRegistry,
     mcp: &Arc<Mutex<BTreeMap<String, McpConnection>>>,
     call: &ToolCall,
     approvals: &mut mpsc::Receiver<Approval>,
+    events: &mpsc::Sender<LoopEvent>,
 ) -> Result<String> {
-    let name = call.function.name.clone();
-    let registered = registry.get(&name)?;
-    match &registered.executor {
-        ToolExecutor::Builtin(tool) => {
-            if registry.is_blocked(&name).unwrap_or(false) {
-                return Ok(format!(
-                    "[blocked by Read-Only permission preset: {name} is disabled. Switch to Confirm Mutating or Full Access in the status bar to allow mutating tools.]"
-                ));
-            }
-            // Mutating built-ins (shell, write_file, edit_file) wait for the
-            // user's verdict; read-only ones run straight through. In full
-            // access mode needs_approval() is false for every tool.
-            let gated = registry.needs_approval(&name).unwrap_or(false);
-            if gated {
-                let verdict = approvals.recv().await.unwrap_or(Approval::Reject);
-                if verdict == Approval::Reject {
-                    return Ok(format!("[user rejected running {name}]"));
+    let name = &call.function.name;
+    let registered = registry.get(name)?;
+    if registry.is_mutating(name)? {
+        // Reserve space before reading the policy so a busy UI cannot delay the decision.
+        let Ok(slot) = events.reserve().await else {
+            return Ok(format!("[cancelled: no active session for {name}]"));
+        };
+        let mut updates = registry.permission_updates();
+        let preset = *updates.borrow_and_update();
+        slot.send(request_event(call, preset == PermissionPreset::ConfirmMutating));
+        let allowed = match preset {
+            PermissionPreset::FullAccess => true,
+            PermissionPreset::ReadOnly => false,
+            PermissionPreset::ConfirmMutating => {
+                tokio::select! {
+                    biased;
+                    verdict = approvals.recv() => {
+                        if verdict != Some(Approval::Approve) {
+                            return Ok(format!("[user rejected running {name}]"));
+                        }
+                        !registry.permission().is_read_only()
+                    }
+                    _ = updates.changed() => registry.permission().auto_approve(),
                 }
             }
+        };
+        if !allowed {
+            return Ok(format!("[blocked by {} permission preset: {name} is disabled.]", registry.permission().label()));
+        }
+    }
+    match &registered.executor {
+        ToolExecutor::Builtin(tool) => {
             tool.run_on_target(&call.function.arguments, registry.cwd(), registry.target())
                 .await
         }
-        ToolExecutor::Command(tool) => {
-            if registry.is_blocked(&name).unwrap_or(false) {
-                return Ok(format!(
-                    "[blocked by Read-Only permission preset: {name} is disabled.]"
-                ));
-            }
-            // Wait for the user's verdict; a closed channel means "reject".
-            // Full access mode skips the wait entirely.
-            if !registry.needs_approval(&name).unwrap_or(false) {
-                return crate::cmdtool::run(tool, &call.function.arguments).await;
-            }
-            let verdict = approvals.recv().await.unwrap_or(Approval::Reject);
-            if verdict == Approval::Reject {
-                return Ok(format!("[user rejected running {name}]"));
-            }
-            crate::cmdtool::run(tool, &call.function.arguments).await
-        }
+        ToolExecutor::Command(tool) => crate::cmdtool::run(tool, &call.function.arguments).await,
         ToolExecutor::Mcp { server, tool } => {
             let mut conns = mcp.lock().await;
             let conn = conns
@@ -764,19 +763,13 @@ pub async fn run(input: LoopInput, events: mpsc::Sender<LoopEvent>) -> Result<()
             return Ok(());
         }
 
-        // Report every requested call first so all cards appear immediately.
+        // Announce inspection calls up front. Only one approval can be pending at a time.
         for call in &calls {
-            let name = call.function.name.clone();
-            let needs_approval = registry.needs_approval(&name).unwrap_or(false);
-            let summary = summarize_call(&name, &call.function.arguments);
-            let _ = events
-                .send(LoopEvent::ToolRequested {
-                    call_id: call.id.clone(),
-                    name,
-                    summary,
-                    needs_approval,
-                })
-                .await;
+            if !registry.is_mutating(&call.function.name).unwrap_or(false)
+                || !arguments_are_valid(&call.function.arguments)
+            {
+                let _ = events.send(request_event(call, false)).await;
+            }
         }
 
         // Partition into parallel-safe waves vs sequential mutating/gated/MCP calls.
@@ -813,7 +806,7 @@ pub async fn run(input: LoopInput, events: mpsc::Sender<LoopEvent>) -> Result<()
                 let call = &calls[i];
                 let name = call.function.name.as_str();
                 let outcome = if arguments_are_valid(&call.function.arguments) {
-                    execute_tool(&registry, &mcp, call, &mut approvals).await
+                    execute_tool(&registry, &mcp, call, &mut approvals, &events).await
                 } else {
                     Ok(format!(
                         "[not run: the arguments for {name} were cut off and are not valid JSON. \
@@ -1237,8 +1230,7 @@ async fn run_subagent(call_id: &str, arguments: &str, ctx: &SubagentExecCtx) -> 
         ctx.registry.cwd().display()
     );
 
-    let mut child_reg = ctx.registry.clone();
-    child_reg.set_auto_approve(true);
+    let child_reg = ctx.registry.clone();
     let (appr_tx, appr_rx) = approval_channel();
     drop(appr_tx);
 
@@ -1345,6 +1337,15 @@ async fn run_subagent(call_id: &str, arguments: &str, ctx: &SubagentExecCtx) -> 
     }
 }
 
+fn request_event(call: &ToolCall, needs_approval: bool) -> LoopEvent {
+    LoopEvent::ToolRequested {
+        call_id: call.id.clone(),
+        name: call.function.name.clone(),
+        summary: summarize_call(&call.function.name, &call.function.arguments),
+        needs_approval,
+    }
+}
+
 async fn record_tool_result(
     events: &mpsc::Sender<LoopEvent>,
     history: &mut Vec<Message>,
@@ -1444,6 +1445,16 @@ mod tests {
         );
         assert_eq!(summarize_call("cmd_ping", ""), "cmd_ping()");
         assert_eq!(summarize_call("cmd_ping", "not-json"), "cmd_ping()");
+    }
+
+    async fn execute_tool(
+        registry: &ToolRegistry,
+        mcp: &Arc<Mutex<BTreeMap<String, McpConnection>>>,
+        call: &ToolCall,
+        approvals: &mut mpsc::Receiver<Approval>,
+    ) -> Result<String> {
+        let (events, _rx) = mpsc::channel(1);
+        super::execute_tool(registry, mcp, call, approvals, &events).await
     }
 
     fn no_mcp() -> Arc<Mutex<BTreeMap<String, McpConnection>>> {

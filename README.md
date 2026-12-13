@@ -13,13 +13,13 @@ ZEROFRAME is a native Rust desktop workspace based on Aura Harness. It brings ch
 3. Choose **Models** to configure a provider. Select the game folder in the file panel before asking the agent to edit anything.
 4. Choose **Prototype**, **Level design**, **Playtest** or **Performance**. Each button adds an editable draft. Review it before sending.
 
-Click the artwork to cycle through three Solaris Home scenes. Open **All Skills** and choose **Game Dev** to browse the 24 included workflows. Use **Auto**, **Pin** or **Off** to control what goes into the model prompt. The workflows use your installed engines and tools.
+The opening artwork features the red-scarfed Ghost Relay courier. Click it to cycle through four scenes. Open **All Skills** and choose **Game Dev** to browse the 24 included workflows. Use **Auto**, **Pin** or **Off** to control what goes into the model prompt. The workflows use your installed engines and tools.
 
 ## Local data
 
 ZEROFRAME stores its own configuration under `~/.config/zeroframe` and desktop sessions under `~/.local/share/zeroframe/sessions` by default. The installer refreshes `~/.local/share/zeroframe/skills`. Keep project-specific workflows in `.agents/skills/<name>/SKILL.md` in the game folder.
 
-The app can reuse Aura provider credentials, CLI sessions, MCP integrations and shared agent memory. Game Dev starts with confirmation for changes. Review permissions when switching profiles.
+The app can reuse Aura provider credentials, CLI sessions, MCP integrations and shared agent memory. Full Access is the default. Shell commands, file edits and command plugins run immediately. Use `/perms confirm` to review changes or `/perms readonly` to block these tools.
 
 ## Development
 

@@ -741,7 +741,7 @@ impl ToolCard {
 
     /// True while a command tool waits for the user's verdict.
     pub fn awaiting_approval(&self) -> bool {
-        self.needs_approval && self.decision.is_none()
+        self.needs_approval && self.decision.is_none() && self.output.is_none()
     }
 }
 

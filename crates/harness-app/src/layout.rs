@@ -185,7 +185,6 @@ impl App {
             if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::P)) {
                 self.palette.open = !self.palette.open;
                 self.palette.selected = 0;
-                self.focus_composer = true;
             }
         }
         // Typing a bare "/" or ":" opens the palette; drifting into a path
@@ -270,11 +269,9 @@ impl App {
         }
         if self.bg_saved_image != self.config.background_image.trim()
             || (self.bg_saved_opacity - self.config.background_opacity).abs() > 0.001
-            || self.bg_saved_auto_approve != self.config.auto_approve
         {
             self.bg_saved_image = self.config.background_image.trim().to_string();
             self.bg_saved_opacity = self.config.background_opacity;
-            self.bg_saved_auto_approve = self.config.auto_approve;
             let _ = self.config.save();
         }
         if bg_on {

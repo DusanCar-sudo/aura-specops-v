@@ -7,6 +7,7 @@ use crate::theme;
 use egui::{RichText, Ui};
 use harness_core::config::{Config, EffortChoice, Plugins, ThemeChoice};
 use harness_core::models;
+use harness_core::targets::PermissionPreset;
 
 /// An MCP server found on this machine that is not yet configured here.
 #[derive(Debug, Clone)]
@@ -27,6 +28,7 @@ pub enum SettingsAction {
     SaveKey(String),
     LoginCodex(String),
     SaveConfig,
+    SetPermission(PermissionPreset),
     SavePlugins,
     Reconnect,
     CheckMcp,
@@ -546,13 +548,15 @@ pub fn show(ui: &mut Ui, state: &mut SettingsState<'_>) -> Option<SettingsAction
                 ui.separator();
 
                 ui.label(RichText::new("Permissions & Instructions").color(theme::text()).strong());
-                ui.checkbox(
-                    &mut state.config.auto_approve,
-                    "Auto-approve tool calls (full access)",
-                );
-                ui.small(
-                    "On: shell, write_file, edit_file and command tools run without asking. Off: mutating tools ask before running.",
-                );
+                let permission = state.config.effective_permission();
+                ui.horizontal_wrapped(|ui| {
+                    for preset in PermissionPreset::ALL {
+                        if ui.selectable_label(permission == preset, preset.label()).clicked() {
+                            action = Some(SettingsAction::SetPermission(preset));
+                        }
+                    }
+                });
+                ui.small(permission.description());
                 ui.add_space(4.0);
                 ui.label("Custom system prompt");
                 crate::ui::text_edit(
@@ -579,7 +583,11 @@ pub fn show(ui: &mut Ui, state: &mut SettingsState<'_>) -> Option<SettingsAction
                 .show(ui, |ui| {
                     for tool in harness_core::builtins::BuiltinTool::all() {
                         let def = tool.def();
-                        let policy = if tool.needs_approval() { "approval" } else { "auto" };
+                        let policy = match permission {
+                            PermissionPreset::ReadOnly if tool.needs_approval() => "blocked",
+                            PermissionPreset::ConfirmMutating if tool.needs_approval() => "approval",
+                            _ => "auto",
+                        };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(def.name.as_str()).monospace().strong().small());
                             ui.small(def.description);

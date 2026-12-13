@@ -8,7 +8,7 @@ fn game_profile_and_skills_work_on_first_launch() {
     let cfg = Config::default();
     assert_eq!(cfg.profiles[0].name, "Game Dev");
     assert_eq!(cfg.theme.slug(), "turbo");
-    assert!(!cfg.effective_permission().auto_approve());
+    assert!(cfg.effective_permission().auto_approve());
     let skills = discover_skills(None);
     assert!(
         skills

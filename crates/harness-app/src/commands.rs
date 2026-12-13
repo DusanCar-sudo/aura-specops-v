@@ -1142,7 +1142,7 @@ impl App {
                 let next = match arg.trim() {
                     "off" => false,
                     "all" | "on" => true,
-                    "" => !self.config.auto_approve,
+                    "" => !self.config.effective_permission().auto_approve(),
                     other => {
                         self.note_error(
                             format!("Unknown /approve argument “{other}”"),
@@ -1151,18 +1151,13 @@ impl App {
                         return true;
                     }
                 };
-                self.config.auto_approve = next;
-                self.registry = harness_core::tools::from_plugins(&self.plugins, next);
-                let _ = self.config.save();
-                self.note(
-                    "Auto-approve",
-                    vec![if next {
-                        "ON — tools run without asking. Dangerous commands are still blocked."
-                            .into()
-                    } else {
-                        "OFF — mutating tools ask for approval again.".into()
-                    }],
-                );
+                let preset = if next {
+                    harness_core::targets::PermissionPreset::FullAccess
+                } else {
+                    harness_core::targets::PermissionPreset::ConfirmMutating
+                };
+                self.set_permission_preset(preset);
+                self.note(preset.label(), vec![preset.description().into()]);
             }
             "speak" => {
                 self.speak_replies = !self.speak_replies;
