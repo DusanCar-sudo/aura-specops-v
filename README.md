@@ -4,7 +4,9 @@
 
 ZEROFRAME is a native Rust desktop workspace based on Aura Harness. It brings chat, an editor, a terminal, planning, previews and game development workflows into one app.
 
-![ZEROFRAME launcher showing the Solaris garage and game development shortcuts](assets/workspace.png)
+![ZEROFRAME game development launcher with the Ghost Relay courier and plugins panel](assets/launcher.png)
+
+![Unified Channels Hub showing Telegram setup and MCP plugins](assets/channels.png)
 
 ## Start a project
 
