@@ -1,0 +1,11 @@
+target/
+.summer/
+
+# local verification screenshots
+.artifacts/
+node_modules/
+logs/
+*.db
+.env
+.env.*
+__pycache__/

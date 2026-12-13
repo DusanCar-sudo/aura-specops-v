@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ZEROFRAME
+GenericName=Game Development Harness
+Comment=AURA SPECOPS V — Build, playtest and profile games
+Exec=zeroframe-launch
+Icon=zeroframe
+Terminal=false
+Categories=Development;IDE;
+Keywords=specops;game;godot;unity;ai;
+StartupNotify=true
+StartupWMClass=zeroframe

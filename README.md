@@ -1,0 +1,26 @@
+# ZEROFRAME
+
+**AURA SPECOPS V · Game Dev edition**
+
+ZEROFRAME is a native Rust desktop workspace based on Aura Harness. It brings chat, an editor, a terminal, planning, previews and game development workflows into one app.
+
+![ZEROFRAME launcher showing the Solaris garage and game development shortcuts](assets/workspace.png)
+
+## Start a project
+
+1. Run `./scripts/install.sh` on Linux with Rust, Cargo, a C compiler, pkg-config and OpenSSL development files installed. The desktop app uses X11 or XWayland. Python 3 runs the optional game tools.
+2. Open **ZEROFRAME** from the application menu or run `~/.local/bin/zeroframe-launch`.
+3. Choose **Models** to configure a provider. Select the game folder in the file panel before asking the agent to edit anything.
+4. Choose **Prototype**, **Level design**, **Playtest** or **Performance**. Each button adds an editable draft. Review it before sending.
+
+Click the artwork to cycle through three Solaris Home scenes. Open **All Skills** and choose **Game Dev** to browse the 24 included workflows. Use **Auto**, **Pin** or **Off** to control what goes into the model prompt. The workflows use your installed engines and tools.
+
+## Local data
+
+ZEROFRAME stores its own configuration under `~/.config/zeroframe` and desktop sessions under `~/.local/share/zeroframe/sessions` by default. The installer refreshes `~/.local/share/zeroframe/skills`. Keep project-specific workflows in `.agents/skills/<name>/SKILL.md` in the game folder.
+
+The app can reuse Aura provider credentials, CLI sessions, MCP integrations and shared agent memory. Game Dev starts with confirmation for changes. Review permissions when switching profiles.
+
+## Development
+
+Run `cargo run --locked --bin zeroframe` from this checkout. Run `cargo test --workspace --locked -- --test-threads=1` for the standard suite. Several tests start local servers. Tests that need live providers or the Aura engine are opt-in.
