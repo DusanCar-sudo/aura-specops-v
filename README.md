@@ -26,3 +26,14 @@ The app can reuse Aura provider credentials, CLI sessions, MCP integrations and 
 ## Development
 
 Run `cargo run --locked --bin zeroframe` from this checkout. Run `cargo test --workspace --locked -- --test-threads=1` for the standard suite. Several tests start local servers. Tests that need live providers or the Aura engine are opt-in.
+
+## License and commercial use
+
+ZEROFRAME is released under the [MIT License](LICENSE). You may use, modify,
+distribute and sell copies of the software, including in commercial products,
+subject to the licence terms.
+
+For teams that want implementation help, private builds, onboarding, or custom
+workflow development, contact the maintainer for a paid Studio engagement.
+Payment requests and invoices can be handled through Payoneer where available;
+commercial terms are agreed directly before work begins.

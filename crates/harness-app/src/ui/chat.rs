@@ -285,7 +285,7 @@ fn paint_courier(ui: &mut Ui, rect: egui::Rect, uv: egui::Rect) {
             rect.top() + (y / 900.0 - uv.min.y) / uv.height() * rect.height(),
         )
     };
-    let time = ui.input(|i| i.time) as f32;
+    let time = 1.4_f32; /* frozen pose — zero frames, no animation */
     let silk_x = 1123.582;
     let silk_y = 208.344;
     let sx = 493.969 / 575.0;
@@ -329,9 +329,7 @@ fn paint_courier(ui: &mut Ui, rect: egui::Rect, uv: egui::Rect) {
         painter.image(tex.id(), Rect::from_min_max(map(930.973,183.422),map(1463.598,836.328)),
             Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
     }
-    if ui.is_rect_visible(rect) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    }
+    let _ = rect; /* frozen: single static frame, no repaint loop */
 }
 
 fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickAction> {
@@ -506,14 +504,81 @@ fn welcome(ui: &mut Ui, _logo: Option<&egui::TextureHandle>) -> Option<QuickActi
         FontId::monospace(12.0),
         white,
     );
+    // Scene steering: ‹ previous · cycle (cue) · next ›
     if width > 380.0 {
-        painter.text(
-            pos2(right, bottom),
-            Align2::RIGHT_CENTER,
-            "CLICK TO CHANGE SCENE  +",
-            FontId::monospace(11.5),
-            white,
+        let btn_h = 20.0;
+        let gap = 8.0;
+        let side_w = 26.0;
+        let cycle_w = 196.0_f32.min(width * 0.42);
+        let cycle_rect = Rect::from_min_size(
+            pos2(right - cycle_w, bottom - btn_h * 0.5),
+            vec2(cycle_w, btn_h),
         );
+        let next_rect = Rect::from_min_max(
+            pos2(cycle_rect.right() + gap, bottom - btn_h * 0.5),
+            pos2(right, bottom + btn_h * 0.5),
+        );
+        let prev_rect = Rect::from_min_max(
+            pos2(next_rect.left() - gap - side_w, bottom - btn_h * 0.5),
+            pos2(next_rect.left() - gap, bottom + btn_h * 0.5),
+        );
+        let steer = |ui: &mut Ui, r: Rect, text: &str, cue: bool, delta: isize| {
+            let resp = ui
+                .allocate_rect(r, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if delta < 0 {
+                    "Show the previous scene"
+                } else if delta > 0 {
+                    "Show the next scene"
+                } else {
+                    "Cycle through the launcher scenes"
+                });
+            let hot = resp.hovered() || resp.has_focus();
+            let (border, fg) = if cue {
+                (
+                    if hot {
+                        red
+                    } else {
+                        red.gamma_multiply(0.62)
+                    },
+                    if hot {
+                        Color32::from_rgb(255, 96, 106)
+                    } else {
+                        red
+                    },
+                )
+            } else if hot {
+                (white, white)
+            } else {
+                (white.gamma_multiply(0.42), white.gamma_multiply(0.82))
+            };
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(
+                r,
+                3.0,
+                Color32::from_rgba_unmultiplied(9, 9, 12, if hot { 200 } else { 120 }),
+            );
+            painter.rect_stroke(r, 3.0, Stroke::new(1.0_f32, border));
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::monospace(if cue { 11.5 } else { 14.0 }),
+                fg,
+            );
+            if resp.clicked() {
+                let next_scene = if delta == 0 {
+                    (scene + 1) % SCENES.len()
+                } else {
+                    ((scene as isize + delta + SCENES.len() as isize) % SCENES.len() as isize)
+                        as usize
+                };
+                ui.data_mut(|data| data.insert_temp(id, next_scene));
+            }
+        };
+        steer(ui, prev_rect, "‹", false, -1);
+        steer(ui, cycle_rect, "CLICK TO CHANGE SCENE  ›", true, 0);
+        steer(ui, next_rect, "›", false, 1);
     }
     for i in 0..SCENES.len() {
         let pt = pos2(rect.center().x + (i as f32 - (SCENES.len() - 1) as f32 * 0.5) * 29.0, bottom);
