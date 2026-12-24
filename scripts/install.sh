@@ -29,6 +29,7 @@ install -m 0755 "${binary}" "${bin_dir}/zeroframe"
 
 install -m 0755 "${repo}/scripts/mcp/aura_gamedev_mcp.py" "${bin_dir}/zeroframe-gamedev"
 install -m 0755 "${repo}/scripts/mcp/aura_unity_mcp.py" "${bin_dir}/zeroframe-unity"
+install -m 0755 "${repo}/scripts/mcp/aura_blender_mcp.py" "${bin_dir}/zeroframe-blender"
 skills_dir="${HOME}/.local/share/zeroframe/skills"
 for source in "${repo}"/skills/*/SKILL.md; do
     [[ -f "${source}" ]] || continue

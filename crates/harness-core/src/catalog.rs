@@ -1,8 +1,7 @@
 //! Curated catalogue of MCP servers, skills, and workflows you can connect
 //! to the harness. Each entry has a category + tags for semantic search:
 //! typing "gaming" returns game-dev, 3D, and engine entries, typing
-//! "social media" returns social Media MCPs, "3d game" returns 3D assets,
-//! "summertime" returns the Summer Engine companion.
+//! "social media" returns social Media MCPs, "3d game" returns 3D assets.
 //!
 //! Launch lines are unverified-at-runtime packages. Some need an API key or
 //! path arg before they start — `needs_key` / `needs_args` flag those so the
@@ -255,9 +254,11 @@ mod tests {
         let three = search("3d game");
         assert!(!three.is_empty());
 
-        // Summertime — summer engine
-        let summer = search("summertime");
-        assert!(summer.iter().any(|e| e.name.contains("summer")), "summertime should match summer-engine");
+        // Summertime maps through the alias table to "summer"; no Summer
+        // Engine entry exists in the catalogue yet, so the alias itself is
+        // what is under test here.
+        assert_eq!(map_alias("summertime"), "summer");
+        assert_eq!(map_alias("summer"), "summer");
 
         // Workflows-related (storage/productivity)
         let work = search("cloud storage");
