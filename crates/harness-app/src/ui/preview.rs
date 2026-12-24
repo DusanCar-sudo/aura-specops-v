@@ -355,10 +355,10 @@ impl PreviewState {
                 }
             }
             // Android watch: a rebuilt APK is worth a fresh screen grab.
-            Target::Android { apk: Some(apk) } => {
-                if preview::path_changed_since(apk, since) && self.device.is_some() {
-                    self.refresh(ctx);
-                }
+            Target::Android { apk: Some(apk) }
+                if preview::path_changed_since(apk, since) && self.device.is_some() =>
+            {
+                self.refresh(ctx);
             }
             _ => {}
         }

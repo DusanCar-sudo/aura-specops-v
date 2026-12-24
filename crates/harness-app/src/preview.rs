@@ -1161,10 +1161,8 @@ pub fn captures_dir() -> Option<PathBuf> {
         PathBuf::from(x)
     } else if let Some(h) = std::env::var_os("HOME") {
         PathBuf::from(h).join(".local/share")
-    } else if let Some(app) = std::env::var_os("LOCALAPPDATA") {
-        PathBuf::from(app)
     } else {
-        return None;
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?
     };
     Some(base.join("zeroframe").join("preview-captures"))
 }
