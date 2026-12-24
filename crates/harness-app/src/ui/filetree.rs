@@ -649,13 +649,13 @@ mod tests {
         let tmp = std::env::temp_dir().join("filetree-test");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        std::fs::create_dir(&tmp.join("src")).unwrap();
-        std::fs::write(&tmp.join("src/main.rs"), "").unwrap();
-        std::fs::create_dir(&tmp.join(".git")).unwrap();
-        std::fs::create_dir(&tmp.join("target")).unwrap();
+        std::fs::create_dir(tmp.join("src")).unwrap();
+        std::fs::write(tmp.join("src/main.rs"), "").unwrap();
+        std::fs::create_dir(tmp.join(".git")).unwrap();
+        std::fs::create_dir(tmp.join("target")).unwrap();
         // Build outputs are artifacts, so they must never be skipped.
-        std::fs::create_dir(&tmp.join("dist")).unwrap();
-        std::fs::create_dir(&tmp.join("build")).unwrap();
+        std::fs::create_dir(tmp.join("dist")).unwrap();
+        std::fs::create_dir(tmp.join("build")).unwrap();
         let listed = list_dir(&tmp, false);
         assert!(listed.iter().any(|(p, _)| p.ends_with("src")));
         assert!(listed.iter().any(|(p, _)| p.ends_with("dist")));

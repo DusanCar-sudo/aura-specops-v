@@ -282,7 +282,6 @@ pub struct PlannerState {
     pub tool: PlanTool,
     pub active_color: u8,
     pub stroke_width: f32,
-    pub snap_to_grid: bool,
     pub animate_pulses: bool,
     pub show_spec_drawer: bool,
 
@@ -317,7 +316,6 @@ impl Default for PlannerState {
             tool: PlanTool::Select,
             active_color: 0,
             stroke_width: 2.6,
-            snap_to_grid: true,
             animate_pulses: true,
             show_spec_drawer: false,
             dispatch_target: DispatchTarget::Mattermost,
@@ -503,7 +501,7 @@ impl PlannerState {
                 }
             }
         }
-        list.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        list.sort_by_key(|a| a.1.to_lowercase());
         self.available_boards = list;
     }
 
@@ -536,10 +534,11 @@ impl PlannerState {
 
     pub fn new_board(&mut self, title: &str) {
         self.save_current();
-        let mut b = PlanBoard::default();
-        b.title = title.to_string();
-        b.id = format!("{}-{}", slugify(title), chrono::Local::now().format("%m%d-%H%M"));
-        self.board = b;
+        self.board = PlanBoard {
+            title: title.to_string(),
+            id: format!("{}-{}", slugify(title), chrono::Local::now().format("%m%d-%H%M")),
+            ..PlanBoard::default()
+        };
         self.selected_node = None;
         self.selected_edge = None;
         self.undo_stack.clear();
@@ -2127,28 +2126,32 @@ fn render_canvas(ui: &mut egui::Ui, state: &mut PlannerState) {
                 }
             }
             PlanTool::Eraser => {
-                if (canvas_resp.clicked() || canvas_resp.dragged()) && ptr_pos.is_some() {
-                    let w = to_world(ptr_pos.unwrap());
-                    let before_s = state.board.strokes.len();
-                    let before_sh = state.board.shapes.len();
-                    state.board.strokes.retain(|st| {
-                        !st.points
-                            .iter()
-                            .any(|pt| (pt[0] - w[0]).hypot(pt[1] - w[1]) < 14.0)
-                    });
-                    state.board.shapes.retain(|sh| {
-                        let min_x = sh.start[0].min(sh.end[0]) - 8.0;
-                        let max_x = sh.start[0].max(sh.end[0]) + 8.0;
-                        let min_y = sh.start[1].min(sh.end[1]) - 8.0;
-                        let max_y = sh.start[1].max(sh.end[1]) + 8.0;
-                        !(w[0] >= min_x && w[0] <= max_x && w[1] >= min_y && w[1] <= max_y
-                            && ((w[0] - sh.start[0]).abs() < 12.0
-                                || (w[0] - sh.end[0]).abs() < 12.0
-                                || (w[1] - sh.start[1]).abs() < 12.0
-                                || (w[1] - sh.end[1]).abs() < 12.0))
-                    });
-                    if state.board.strokes.len() != before_s || state.board.shapes.len() != before_sh {
-                        state.dirty_save = true;
+                if canvas_resp.clicked() || canvas_resp.dragged() {
+                    if let Some(p) = ptr_pos {
+                        let w = to_world(p);
+                        let before_s = state.board.strokes.len();
+                        let before_sh = state.board.shapes.len();
+                        state.board.strokes.retain(|st| {
+                            !st.points
+                                .iter()
+                                .any(|pt| (pt[0] - w[0]).hypot(pt[1] - w[1]) < 14.0)
+                        });
+                        state.board.shapes.retain(|sh| {
+                            let min_x = sh.start[0].min(sh.end[0]) - 8.0;
+                            let max_x = sh.start[0].max(sh.end[0]) + 8.0;
+                            let min_y = sh.start[1].min(sh.end[1]) - 8.0;
+                            let max_y = sh.start[1].max(sh.end[1]) + 8.0;
+                            !(w[0] >= min_x && w[0] <= max_x && w[1] >= min_y && w[1] <= max_y
+                                && ((w[0] - sh.start[0]).abs() < 12.0
+                                    || (w[0] - sh.end[0]).abs() < 12.0
+                                    || (w[1] - sh.start[1]).abs() < 12.0
+                                    || (w[1] - sh.end[1]).abs() < 12.0))
+                        });
+                        if state.board.strokes.len() != before_s
+                            || state.board.shapes.len() != before_sh
+                        {
+                            state.dirty_save = true;
+                        }
                     }
                 }
             }
@@ -2589,7 +2592,6 @@ mod tests {
             tool: PlanTool::Select,
             active_color: 0,
             stroke_width: 2.5,
-            snap_to_grid: true,
             animate_pulses: false,
             show_spec_drawer: false,
             dispatch_target: DispatchTarget::Mattermost,

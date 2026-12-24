@@ -316,7 +316,7 @@ fn paint_courier(ui: &mut Ui, rect: egui::Rect, uv: egui::Rect) {
             }
         }
         painter.add(mesh);
-        painter.add(egui::Shape::line(top, Stroke::new(0.65, edge)));
+        painter.add(egui::Shape::line(top, Stroke::new(0.65_f32, edge)));
     }
     let id = ui.make_persistent_id("courier-runner-texture");
     let texture = ui.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {

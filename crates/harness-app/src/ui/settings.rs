@@ -852,9 +852,7 @@ fn theme_swatch_grid(
                 .on_hover_text(format!("{} — {}", choice.label(), choice.hint()));
             if col.is_rect_visible(rect) {
                 let hovered = resp.hovered();
-                let fill = if selected {
-                    theme::card_elevated()
-                } else if hovered {
+                let fill = if selected || hovered {
                     theme::card_elevated()
                 } else {
                     theme::card()

@@ -730,7 +730,7 @@ pub fn filter(query: &str) -> Vec<&'static CommandSpec> {
                 .map(|s| (s, c))
         })
         .collect();
-    scored.sort_by(|a, b| a.0.cmp(&b.0));
+    scored.sort_by_key(|a| a.0);
     scored.into_iter().map(|(_, c)| c).collect()
 }
 
@@ -1189,7 +1189,7 @@ impl App {
                     .engine
                     .as_ref()
                     .map(|b| b.binary().to_string())
-                    .or_else(|| crate::engine_bridge::find_aura_binary())
+                    .or_else(crate::engine_bridge::find_aura_binary)
                     .unwrap_or_else(|| "not found".into());
                 self.note(
                     format!("ZEROFRAME {}", env!("CARGO_PKG_VERSION")),

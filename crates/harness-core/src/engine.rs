@@ -90,6 +90,10 @@ impl EngineClient {
                         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
                             continue;
                         };
+                        // The "res" arm cannot collapse into a guard:
+                        // `tx.send(frame)` moves `frame`, and a guard that
+                        // falls through would leave the value moved.
+                        #[allow(clippy::collapsible_match)]
                         match frame.get("kind").and_then(|k| k.as_str()) {
                             // The engine asks the client to approve a tool
                             // mid-command. With no human in the loop it must

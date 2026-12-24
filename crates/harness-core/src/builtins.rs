@@ -1125,6 +1125,9 @@ mod tests {
     }
 
     #[tokio::test]
+    // The env lock is the point: env mutations must be serialized across the
+    // parallel test suite, so the guard deliberately spans the await.
+    #[allow(clippy::await_holding_lock)]
     async fn shell_sees_no_parent_secrets() {
         let _lock = crate::env_lock::guard();
         std::env::set_var("AURA_FAKE_SECRET", "sk-nope");

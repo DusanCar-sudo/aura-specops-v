@@ -10,7 +10,8 @@ ZEROFRAME is a native Rust desktop workspace based on Aura Harness. It brings ch
 
 ## Start a project
 
-1. Run `./scripts/install.sh` on Linux with Rust, Cargo, a C compiler, pkg-config and OpenSSL development files installed. The desktop app uses X11 or XWayland. Python 3 runs the optional game tools.
+1. Linux: run `./scripts/install.sh` with Rust, Cargo, a C compiler, pkg-config and OpenSSL development files installed. The desktop app uses X11 or XWayland. Python 3 runs the optional game tools.
+   Windows: unpack the release folder and run `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` (or run `target\release\zeroframe.exe` directly — portable, no install).
 2. Open **ZEROFRAME** from the application menu or run `~/.local/bin/zeroframe-launch`.
 3. Choose **Models** to configure a provider. Select the game folder in the file panel before asking the agent to edit anything.
 4. Choose **Prototype**, **Level design**, **Playtest** or **Performance**. Each button adds an editable draft. Review it before sending.

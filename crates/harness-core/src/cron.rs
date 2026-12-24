@@ -548,10 +548,10 @@ fn truncate_log(s: &str, max_chars: usize) -> String {
     }
 }
 
-pub fn has_any_due<'a>(
-    jobs: &'a [AutomationJob],
+pub fn has_any_due(
+    jobs: &[AutomationJob],
     now_local: DateTime<Local>,
-) -> Vec<&'a AutomationJob> {
+) -> Vec<&AutomationJob> {
     jobs.iter()
         .filter(|j| j.enabled && j.schedule.is_due(now_local, j.last_run_at))
         .collect()

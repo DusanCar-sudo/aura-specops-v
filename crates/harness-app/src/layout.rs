@@ -2140,8 +2140,10 @@ mod studio_shell_tests {
         });
         assert!(!out_ch.shapes.is_empty());
 
-        let mut img_st = ui::images::ImageStudioState::default();
-        img_st.prompt = "Minimal obsidian emblem".into();
+        let mut img_st = ui::images::ImageStudioState {
+            prompt: "Minimal obsidian emblem".into(),
+            ..Default::default()
+        };
         let out_img = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let _ = ui::images::show(ui, &mut img_st);

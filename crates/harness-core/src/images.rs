@@ -173,7 +173,7 @@ pub fn list_generated_images() -> Vec<GeneratedImageRecord> {
             source_path: None,
         });
     }
-    records.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    records.sort_by_key(|r| std::cmp::Reverse(r.created_at));
     records
 }
 

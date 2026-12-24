@@ -1593,8 +1593,7 @@ mod tests {
     }
 
     fn get(url: &str) -> String {
-        let resp = ureq_get(url);
-        resp
+        ureq_get(url)
     }
 
     /// A tiny blocking GET built on std only (the crate has no HTTP client).

@@ -306,8 +306,7 @@ pub fn discover_channels() -> Vec<ChannelSummary> {
             .get("default_account")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let has_creds = !host.is_empty()
-            || accounts.iter().next().is_some();
+        let has_creds = !host.is_empty() || !accounts.is_empty();
         out.push(ChannelSummary {
             id: "email".into(),
             kind: ChannelKind::Email,

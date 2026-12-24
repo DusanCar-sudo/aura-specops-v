@@ -408,8 +408,8 @@ pub fn show_window(
                                     // Row 2: Action buttons cleanly wrapped
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
-                                        if !is_active {
-                                            if ui
+                                        if !is_active
+                                            && ui
                                                 .add(
                                                     egui::Button::new(
                                                         RichText::new("Activate target")
@@ -431,9 +431,8 @@ pub fn show_window(
                                                     action = Some(TargetsAction::Activate(draft.id.clone()));
                                                 }
                                             }
-                                        }
-                                        if state.dirty {
-                                            if ui
+                                        if state.dirty
+                                            && ui
                                                 .add(
                                                     egui::Button::new(
                                                         RichText::new("Save changes")
@@ -452,7 +451,6 @@ pub fn show_window(
                                                 action = Some(TargetsAction::SaveDraft(draft.clone()));
                                                 state.dirty = false;
                                             }
-                                        }
                                         let probing_this =
                                             state.probing.as_deref() == Some(draft.id.as_str());
                                         if ui
@@ -478,8 +476,8 @@ pub fn show_window(
                                             state.probing = Some(draft.id.clone());
                                             action = Some(TargetsAction::TestConnection(draft.clone()));
                                         }
-                                        if !is_builtin {
-                                            if ui
+                                        if !is_builtin
+                                            && ui
                                                 .add(
                                                     egui::Button::new(
                                                         RichText::new("Delete")
@@ -496,7 +494,6 @@ pub fn show_window(
                                             {
                                                 action = Some(TargetsAction::Delete(draft.id.clone()));
                                             }
-                                        }
                                     });
 
                                     // Probe feedback strip

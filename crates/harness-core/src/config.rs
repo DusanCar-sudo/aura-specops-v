@@ -839,7 +839,7 @@ pub fn aura_code_servers_in(home: &Path) -> Vec<(String, McpServer)> {
 }
 
 fn read_aura_code_servers(path: &Path) -> Vec<(String, McpServer)> {
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
     let Ok(parsed) = serde_json::from_str::<AuraMcpJson>(&text) else {
@@ -1302,8 +1302,10 @@ mod tests {
         );
         for choice in ThemeChoice::all() {
             assert_eq!(ThemeChoice::from_slug(choice.slug()), Some(choice));
-            let mut c = Config::default();
-            c.theme = choice;
+            let c = Config {
+                theme: choice,
+                ..Config::default()
+            };
             let raw = toml::to_string(&c).unwrap();
             let parsed: Config = toml::from_str(&raw).unwrap();
             assert_eq!(parsed.theme, choice);

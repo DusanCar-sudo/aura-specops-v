@@ -222,17 +222,15 @@ fn sanitize_schema_node(value: Value) -> Value {
 
     // Convert Draft 2020-12 `prefixItems: [...]` (+ optional `items: false`) into
     // a single object `items` schema so Moonshot/OpenAI never see tuple arrays or booleans.
-    if let Some(prefix) = map.remove("prefixItems") {
-        if let Value::Array(arr) = prefix {
-            let len = arr.len();
-            if len > 0 && matches!(map.get("items"), Some(Value::Bool(false))) {
-                map.entry("minItems").or_insert_with(|| json!(len));
-                map.entry("maxItems").or_insert_with(|| json!(len));
-            }
-            let collapsed = collapse_tuple_items(arr);
-            if !matches!(map.get("items"), Some(Value::Object(_))) {
-                map.insert("items".into(), collapsed);
-            }
+    if let Some(Value::Array(arr)) = map.remove("prefixItems") {
+        let len = arr.len();
+        if len > 0 && matches!(map.get("items"), Some(Value::Bool(false))) {
+            map.entry("minItems").or_insert_with(|| json!(len));
+            map.entry("maxItems").or_insert_with(|| json!(len));
+        }
+        let collapsed = collapse_tuple_items(arr);
+        if !matches!(map.get("items"), Some(Value::Object(_))) {
+            map.insert("items".into(), collapsed);
         }
     }
 
