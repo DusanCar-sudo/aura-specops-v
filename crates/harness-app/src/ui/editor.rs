@@ -58,12 +58,31 @@ struct SyntaxAssets {
     ts: ThemeSet,
 }
 
+/// Bundled game-dev syntax definitions (syntect .sublime-syntax YAML).
+const GDSCRIPT_SYNTAX: &str = include_str!("../../assets/gdscript.sublime-syntax");
+const GODOT_SCENE_SYNTAX: &str = include_str!("../../assets/godot-scene.sublime-syntax");
+
 static SYNTAX_ASSETS: OnceLock<SyntaxAssets> = OnceLock::new();
 
 fn assets() -> &'static SyntaxAssets {
-    SYNTAX_ASSETS.get_or_init(|| SyntaxAssets {
-        ps: SyntaxSet::load_defaults_newlines(),
-        ts: ThemeSet::load_defaults(),
+    SYNTAX_ASSETS.get_or_init(|| {
+        // Ship GDScript and Godot scene highlighting: syntect's default
+        // bundle has neither, and .gd/.tscn are what a game project edits
+        // all day. A broken definition must never take the editor down.
+        let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
+        for (name, src) in [
+            ("GDScript", GDSCRIPT_SYNTAX),
+            ("Godot Scene", GODOT_SCENE_SYNTAX),
+        ] {
+            match syntect::parsing::SyntaxDefinition::load_from_str(src, true, None) {
+                Ok(def) => builder.add(def),
+                Err(e) => eprintln!("editor: {name} syntax not loaded: {e}"),
+            }
+        }
+        SyntaxAssets {
+            ps: builder.build(),
+            ts: ThemeSet::load_defaults(),
+        }
     })
 }
 
@@ -1862,6 +1881,23 @@ mod tests {
         assert_eq!(line_col_to_char_offset(text, 2, 3), 8);
         assert_eq!(parse_line_col("14:7"), Some((14, 7)));
         assert_eq!(parse_line_col("5"), Some((5, 1)));
+    }
+
+    #[test]
+    fn godot_files_get_their_own_syntax() {
+        assert_eq!(
+            detect_syntax_name(Some(Path::new("player.gd")), ""),
+            "GDScript",
+            ".gd must not fall back to plain text"
+        );
+        assert_eq!(
+            detect_syntax_name(Some(Path::new("level.tscn")), ""),
+            "Godot Scene"
+        );
+        assert_eq!(
+            detect_syntax_name(Some(Path::new("item.tres")), ""),
+            "Godot Scene"
+        );
     }
 
     #[test]

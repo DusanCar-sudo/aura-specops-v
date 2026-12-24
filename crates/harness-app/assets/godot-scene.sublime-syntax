@@ -33,7 +33,7 @@ contexts:
       scope: constant.numeric.godot-scene
     - match: '='
       scope: keyword.operator.assignment.godot-scene
-    - match: '[(),[\]]'
+    - match: '[(),\[\]]'
       scope: punctuation.godot-scene
     - match: '^\s*[A-Za-z_][A-Za-z0-9_/]*(?=\s*=)'
       scope: variable.other.property.godot-scene

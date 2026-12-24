@@ -32,7 +32,7 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 portable-pty = "0.9"
 vt100 = "0.18"
-syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy", "parsing"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
