@@ -362,8 +362,8 @@ pub const PROVIDERS: &[ProviderSpec] = &[
 /// current DeepSeek V4.1 Flash snapshot.
 pub const KNOWN_MODELS: &[StaticModel] = &[
     // ── Current DeepSeek flagship ─────────────────────────────────────────
-    m("deepseek-flash", "DeepSeek V4.1 Flash 1017", "deepseek", "Fast · 1M context · current"),
-    m("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (alias)", "deepseek", "Fast · 1M context"),
+    m("deepseek-flash", "DeepSeek V4.1 Flash 1214", "deepseek", "Fast · 1M context · current"),
+    m("deepseek-v4.1-flash", "DeepSeek V4.1 Flash 1214 (alias)", "deepseek", "Fast · 1M context"),
     m("deepseek-v4-pro", "DeepSeek V4 Pro", "deepseek", "Powerful · 1M context"),
     m("deepseek/deepseek-chat", "DeepSeek Chat (V3)", "deepseek", "Powerful · fast"),
     m("deepseek/deepseek-reasoner", "DeepSeek Reasoner (R1)", "deepseek", "Reasoning · flagship"),
@@ -531,23 +531,63 @@ pub const KNOWN_MODELS: &[StaticModel] = &[
     m("alibaba/glm-5", "GLM-5 (Alibaba Plan)", "alibaba", "Reasoning · Coding Tier"),
     m("alibaba/MiniMax-M2.5", "MiniMax M2.5 (Alibaba Plan)", "alibaba", "Code · Coding Tier"),
 
-    // ── OpenCode Zen (PAYG) & Go (Coding Plan) ─────────────────────────────
+    // ── OpenCode Zen (PAYG) & Go (Coding Plan) — live /models checked 2026-12-22
     m("opencode/big-pickle", "Big Pickle (free)", "opencode", "Powerful · free"),
-    m("opencode/mimo-v2.5-free", "MiMo V2.5 (free)", "opencode", "Fast · free"),
-    m("opencode/nemotron-3-ultra-free", "Nemotron 3 Ultra (free)", "opencode", "Powerful · free"),
-    m("opencode/hy3-free", "HY3 (free)", "opencode", "Fast · free"),
-    m("opencode/gpt-5.4", "GPT-5.4", "opencode", "Powerful · paid"),
-    m("opencode/claude-sonnet-5", "Claude Sonnet 5", "opencode", "Powerful · paid"),
-    m("go-anthropic/claude-sonnet-5", "Claude Sonnet 5 (Go)", "opencode-go", "Powerful"),
-    m("go-anthropic/claude-haiku-4-5", "Claude Haiku 4.5 (Go)", "opencode-go", "Fast"),
-    m("go-anthropic/claude-opus-5", "Claude Opus 5 (Go)", "opencode-go", "Powerful"),
-    m("go-anthropic/minimax-m3", "MiniMax M3 (Go)", "opencode-go", "Anthropic API · agentic"),
-    m("go-anthropic/minimax-m2.7", "MiniMax M2.7 (Go)", "opencode-go", "Anthropic API · fast"),
-    m("go-anthropic/minimax-m2.5", "MiniMax M2.5 (Go)", "opencode-go", "Anthropic API · budget"),
-    m("go-anthropic/qwen3.7-max", "Qwen3.7 Max (Go)", "opencode-go", "Anthropic API · powerful"),
-    m("go-anthropic/qwen3.7-plus", "Qwen3.7 Plus (Go)", "opencode-go", "Anthropic API · balanced"),
-    m("go-anthropic/qwen3.6-plus", "Qwen3.6 Plus (Go)", "opencode-go", "Anthropic API · balanced"),
-    m("opencode-go/beam-free", "Beam (Go free)", "opencode-go", "Fast · free"),
+    m("opencode/deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash 1214 (free)", "opencode", "Fast · free"),
+    m("opencode/mimo-v2.6-flash-free", "MiMo V2.6 Flash (free)", "opencode", "Fast · free"),
+    m("opencode/flint-v1.1-free", "Flint 1.1 (free)", "opencode", "Free"),
+    m("opencode/hy4-flash-free", "HY4 Flash (free)", "opencode", "Fast · free"),
+    m("opencode/iceman-free", "Iceman (free)", "opencode", "Free"),
+    m("opencode/muse-ember-1.1-free", "Muse Ember 1.1 (free)", "opencode", "Free"),
+    m("opencode/subq-savant-1.4-free", "SubQ Savant 1.4 (free)", "opencode", "Free · long context"),
+    m("opencode/deepseek-v4.1-flash", "DeepSeek V4.1 Flash 1214", "opencode", "Fast · 1M"),
+    m("opencode/deepseek-v4.1-flash-fast", "DeepSeek V4.1 Flash 1214 Fast", "opencode", "Fast · 1M"),
+    m("opencode/deepseek-v4.1-flash-ultra-fast", "DeepSeek V4.1 Flash 1214 Ultra Fast", "opencode", "Fastest · 1M"),
+    m("opencode/deepseek-v4-pro", "DeepSeek V4 Pro", "opencode", "Powerful · 1M"),
+    m("opencode/claude-sonnet-5-5", "Claude Sonnet 5.5", "opencode", "Powerful · 1M"),
+    m("opencode/claude-haiku-5-5", "Claude Haiku 5.5", "opencode", "Fast · 1M"),
+    m("opencode/gpt-5.6-luna", "GPT-5.6 Luna", "opencode", "Powerful"),
+    m("opencode/gpt-6-luna", "GPT-6 Luna", "opencode", "Powerful"),
+    m("opencode/kimi-k3.1-pro", "Kimi K3.1 Pro", "opencode", "Powerful · long context"),
+    m("opencode/glm-5.3", "GLM-5.3", "opencode", "Powerful · 1M"),
+    m("opencode/qwen3.8-max", "Qwen3.8 Max", "opencode", "Powerful"),
+    m("opencode/minimax-m3", "MiniMax M3", "opencode", "Agentic"),
+    m("opencode/muse-ember-1.1", "Muse Ember 1.1", "opencode", "Balanced"),
+
+    m("go-anthropic/deepseek-v4.1-flash", "DeepSeek V4.1 Flash 1214 (Go)", "opencode-go", "Fast · 1M · agentic"),
+    m("go-anthropic/deepseek-v4.1-flash-fast", "DeepSeek V4.1 Flash 1214 Fast (Go)", "opencode-go", "Faster · 1M"),
+    m("go-anthropic/deepseek-v4-pro", "DeepSeek V4 Pro (Go)", "opencode-go", "Powerful · 1M"),
+    m("go-anthropic/claude-haiku-5-5", "Claude Haiku 5.5 (Go)", "opencode-go", "Fast · 1M"),
+    m("go-anthropic/glm-5.4", "GLM-5.4 (Go)", "opencode-go", "Powerful · coding"),
+    m("go-anthropic/glm-5.3", "GLM-5.3 (Go)", "opencode-go", "Balanced · coding"),
+    m("go-anthropic/glm-5.3-fast", "GLM-5.3 Fast (Go)", "opencode-go", "Fast · coding"),
+    m("go-anthropic/glm-5.3-flash", "GLM-5.3 Flash (Go)", "opencode-go", "Fast"),
+    m("go-anthropic/grok-4.7", "Grok 4.7 (Go)", "opencode-go", "Powerful"),
+    m("go-anthropic/gpt-5.6-luna", "GPT-5.6 Luna (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/gpt-6-luna", "GPT-6 Luna (Go)", "opencode-go", "Powerful"),
+    m("go-anthropic/kimi-k3.1-pro", "Kimi K3.1 Pro (Go)", "opencode-go", "Powerful · long context"),
+    m("go-anthropic/kimi-k3.1-pro-fast", "Kimi K3.1 Pro Fast (Go)", "opencode-go", "Fast · long context"),
+    m("go-anthropic/kimi-k3", "Kimi K3 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/mimo-v2.6-pro", "MiMo V2.6 Pro (Go)", "opencode-go", "Powerful"),
+    m("go-anthropic/mimo-v2.6-flash", "MiMo V2.6 Flash (Go)", "opencode-go", "Fast"),
+    m("go-anthropic/minimax-m4", "MiniMax M4 (Go)", "opencode-go", "Powerful · agentic"),
+    m("go-anthropic/minimax-m3", "MiniMax M3 (Go)", "opencode-go", "Agentic"),
+    m("go-anthropic/minimax-m3.1-flash", "MiniMax M3.1 Flash (Go)", "opencode-go", "Fast"),
+    m("go-anthropic/qwen4-max", "Qwen4 Max (Go)", "opencode-go", "Flagship"),
+    m("go-anthropic/qwen3.8-max", "Qwen3.8 Max (Go)", "opencode-go", "Powerful"),
+    m("go-anthropic/qwen3.8-flash", "Qwen3.8 Flash (Go)", "opencode-go", "Fast"),
+    m("go-anthropic/qwen3.7-plus", "Qwen3.7 Plus (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/gemini-4-argon", "Gemini 4 Argon (Go)", "opencode-go", "Powerful"),
+    m("go-anthropic/hy4", "HY4 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/hy4-flash", "HY4 Flash (Go)", "opencode-go", "Fast"),
+    m("go-anthropic/longcat-2.5", "LongCat 2.5 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/step-5", "Step 5 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/muse-ember-1.1", "Muse Ember 1.1 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/jev-1.14", "Jev 1.14 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/jev-1.16", "Jev 1.16 (Go)", "opencode-go", "Balanced"),
+    m("go-anthropic/beam-contributor", "Beam Contributor (Go free)", "opencode-go", "Free · contributor"),
+    m("go-anthropic/iceman-contributor-free", "Iceman Contributor (free)", "opencode-go", "Free · contributor"),
+    m("go-anthropic/subq-savant-1.4-free", "SubQ Savant 1.4 (Go free)", "opencode-go", "Free · long context"),
 
     // ── Inception ────────────────────────────────────────────────────────
     m("inception/mercury-3", "Mercury 3", "inception", "Diffusion · 1M · ~1000 tok/s"),
@@ -581,15 +621,15 @@ pub const KNOWN_MODELS: &[StaticModel] = &[
     m("openrouter/qwen/qwen-2.5-coder-32b-instruct", "Qwen 2.5 Coder 32B (OR)", "openrouter", "Open · code"),
     m("openrouter/deepseek/deepseek-chat", "DeepSeek V3 (OR)", "openrouter", "Open · strong"),
     m("openrouter/deepseek/deepseek-r1", "DeepSeek R1 (OR)", "openrouter", "Reasoning · open"),
+    m("openrouter/deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214 (OR)", "openrouter", "Fast · open"),
+    m("openrouter/deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash (OR)", "openrouter", "Fast · open"),
     m("openrouter/deepseek/deepseek-v4-pro", "DeepSeek V4 Pro (OR)", "openrouter", "Powerful · open"),
-    m("openrouter/deepseek/deepseek-flash", "DeepSeek V4.1 Flash (OR)", "openrouter", "Fast · open"),
     m("openrouter/google/gemma-2-27b-it", "Gemma 2 27B (OR)", "openrouter", "Open · fast"),
 
-    // ── Cerebras ─────────────────────────────────────────────────────────
-    m("cerebras/llama-3.3-70b", "Llama 3.3 70B (Cerebras free)", "cerebras", "Ultra-fast · free"),
-    m("cerebras/llama3.1-8b", "Llama 3.1 8B (Cerebras free)", "cerebras", "Instant · free"),
-    m("cerebras/deepseek-r1-distill-llama-70b", "DeepSeek R1 70B (Cerebras free)", "cerebras", "Reasoning · free"),
+    // ── Cerebras (live /models checked 2026-12-22) ───────────────────────
     m("cerebras/gpt-oss-120b", "GPT OSS 120B (Cerebras free)", "cerebras", "Powerful · free"),
+    m("cerebras/inkling-2-small", "Inkling 2 Small (Cerebras free)", "cerebras", "Fast · free"),
+    m("cerebras/qwen-3.8-27b", "Qwen3.8 27B (Cerebras free)", "cerebras", "Fast · free"),
 
     // ── SambaNova ────────────────────────────────────────────────────────
     m("sambanova/Meta-Llama-3.3-70B-Instruct", "Llama 3.3 70B (SambaNova free)", "sambanova", "Ultra-fast · free"),
@@ -1236,7 +1276,7 @@ async fn fetch_live_inner(
     spec: &ProviderSpec,
 ) -> Result<Vec<ModelInfo>, String> {
     let key = api_key_for(spec);
-    if !spec.local && !matches!(spec.id, "openrouter" | "kilocode") && key.is_none() {
+    if !spec.local && !matches!(spec.id, "openrouter" | "kilocode" | "opencode" | "opencode-go") && key.is_none() {
         return Err("add an API key for this provider first".into());
     }
 
@@ -1305,7 +1345,7 @@ async fn fetch_openai_endpoint(
     let mut resp = send_once(key).await.map_err(|e| e.to_string())?;
     if !resp.status().is_success()
         && matches!(resp.status().as_u16(), 401 | 403)
-        && matches!(family, "kilocode" | "openrouter")
+        && matches!(family, "kilocode" | "openrouter" | "opencode" | "opencode-go")
         && key.is_some()
     {
         // Public OpenRouter/Kilo catalogs work unauthenticated even if an old key expired.
@@ -1333,6 +1373,16 @@ async fn fetch_openai_endpoint(
             {
                 return None;
             }
+            if matches!(family, "opencode" | "opencode-go") {
+                let l = id.to_ascii_lowercase();
+                if is_non_chat_openai_model(id)
+                    || ["decision", "image", "video", "embed"]
+                        .iter()
+                        .any(|bad| l.contains(bad))
+                {
+                    return None;
+                }
+            }
             if family == "kilocode" && id.to_ascii_lowercase().contains("lyria") {
                 return None;
             }
@@ -1347,6 +1397,7 @@ async fn fetch_openai_endpoint(
                     .unwrap_or(false)
                 || id.ends_with(":free")
                 || id.ends_with("-free")
+                || id == "big-pickle"
                 || id == "kilo-auto/free"
                 || id == "openrouter/free";
             // The endpoint returns wire IDs. Even an identical vendor namespace
@@ -1690,9 +1741,21 @@ mod tests {
         let found = KNOWN_MODELS
             .iter()
             .find(|m| m.id == "deepseek-flash")
-            .expect("DeepSeek V4.1 Flash 1017 must be in the factory");
+            .expect("DeepSeek V4.1 Flash 1214 must be in the factory");
         assert!(found.name.contains("V4.1 Flash"));
-        assert!(found.name.contains("1017"));
+        assert!(found.name.contains("1214"));
+    }
+
+    #[test]
+    fn opencode_and_new_deepseek_models_are_present() {
+        assert!(is_known("opencode/big-pickle"));
+        assert!(is_known("opencode/deepseek-v4.1-flash-free"));
+        assert!(is_known("opencode/deepseek-v4.1-flash"));
+        assert!(is_known("opencode/deepseek-v4.1-flash-fast"));
+        assert!(is_known("opencode/deepseek-v4.1-flash-ultra-fast"));
+        assert!(is_known("go-anthropic/deepseek-v4.1-flash"));
+        assert!(is_known("go-anthropic/deepseek-v4.1-flash-fast"));
+        assert!(is_known("openrouter/deepseek/deepseek-v4.1-flash-1214"));
     }
 
     #[test]

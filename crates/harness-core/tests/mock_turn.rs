@@ -206,3 +206,122 @@ async fn agent_loop_auto_switches_4_account_pool_on_daily_429() {
     std::env::remove_var("ZEROFRAME_HOME");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn steer_redirects_stream_then_queue_runs_in_order() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    let server_task = tokio::spawn(async move {
+        let mut held = None;
+        for request in 0..8 {
+            let i = request / 2;
+            let (mut socket, _) = server.accept().await.unwrap();
+            let mut buf = vec![0u8; 65536];
+            let mut size = 0;
+            let payload = loop {
+                let n = socket.read(&mut buf[size..]).await.unwrap();
+                assert_ne!(n, 0);
+                size += n;
+                let raw = String::from_utf8_lossy(&buf[..size]);
+                if let Some((_, body)) = raw.split_once("\r\n\r\n") {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+                        break value;
+                    }
+                }
+            };
+            let messages = payload["messages"].as_array().unwrap();
+            let last = messages.last().unwrap()["content"].as_str().unwrap();
+            let expected = ["first", "first\n\nredirect", "second", "third"][i];
+            if request % 2 == 0 {
+                let (_, data) = last.split_once('\n').unwrap();
+                let dialogue: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
+                assert_eq!(dialogue.last().unwrap()["content"], expected);
+                assert!(payload["tools"].is_null());
+                assert!(messages[0]["content"].as_str().unwrap().contains("Check the latest user request"));
+                let ready = sse(&[r#"{"choices":[{"delta":{"content":"READY"},"finish_reason":"stop"}]}"#]);
+                socket.write_all(ready.as_bytes()).await.unwrap();
+                continue;
+            }
+            assert_eq!(last, expected);
+            assert!(!payload["tools"].as_array().unwrap().is_empty());
+            if i == 0 {
+                socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").await.unwrap();
+                held = Some(socket);
+            } else {
+                let reply = sse(&[r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#]);
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        }
+        drop(held);
+    });
+    let (_appr_tx, approvals) = agent::approval_channel();
+    let input = LoopInput {
+        http: reqwest::Client::new(),
+        api_key: "test".into(),
+        history: vec![Message::user("first")],
+        opts: ChatOptions { base_url: Some(base), ..Default::default() },
+        registry: ToolRegistry::new(true),
+        mcp: Arc::new(Mutex::new(Default::default())),
+        approvals,
+        subagent: None,
+    };
+    let inbox = Arc::new(harness_core::inbox::Inbox::default());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let run = tokio::spawn(agent::run_interactive(input, tx, inbox.clone()));
+    let mut accepted = Vec::new();
+    let mut answers = 0;
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        while let Some(event) = rx.recv().await {
+            match event {
+                LoopEvent::Content(part) if part == "partial" => {
+                    for text in ["second", "redirect", "third"] {
+                        assert!(inbox.submit(&mut text.to_string(), &mut vec![], false));
+                    }
+                    inbox.steer(inbox.preview()[1].0);
+                }
+                LoopEvent::TurnComplete(m) if m.role == "user" => accepted.push(m.content),
+                LoopEvent::TurnComplete(_) => answers += 1,
+                LoopEvent::Failed(e) => panic!("{e}"),
+                LoopEvent::Finished { .. } => break,
+                _ => {}
+            }
+        }
+        server_task.await.unwrap();
+        run.await.unwrap().unwrap();
+    }).await.unwrap();
+    assert_eq!(accepted, ["redirect", "second", "third"]);
+    assert_eq!(answers, 3);
+}
+
+#[tokio::test]
+async fn ambiguous_chat_stops_before_tools_even_with_full_access() {
+    for response in [
+        r#"{"choices":[{"delta":{"content":"ASK: Desktop chat or website?"},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[{"delta":{"content":"READY","tool_calls":[{"index":0,"id":"bad","type":"function","function":{"name":"list_files","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#,
+    ] {
+        let base = mock_server(vec![sse(&[response])]).await;
+        let (_tx, approvals) = agent::approval_channel();
+        let input = LoopInput {
+            http: reqwest::Client::new(),
+            api_key: "test".into(),
+            history: vec![Message::user("Make it zero frames, also steer and cue the button")],
+            opts: ChatOptions { base_url: Some(base), ..Default::default() },
+            registry: ToolRegistry::new(true),
+            mcp: Arc::new(Mutex::new(Default::default())),
+            approvals,
+            subagent: None,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        agent::run_interactive(input, tx, Arc::default()).await.unwrap();
+        let Some(LoopEvent::TurnComplete(reply)) = rx.recv().await else {
+            panic!("expected a question before any tool or streamed output");
+        };
+        assert_eq!(reply.role, "assistant");
+        assert!(reply.content.ends_with('?'));
+        if response.contains("ASK:") {
+            assert_eq!(reply.content, "Desktop chat or website?");
+        }
+        assert!(matches!(rx.recv().await, Some(LoopEvent::Finished { rounds: 0 })));
+        assert!(rx.recv().await.is_none());
+    }
+}

@@ -748,6 +748,7 @@ impl ToolCard {
 /// How a text field should look. The menu behaviour comes from [`text_edit`].
 pub struct TextEditSpec<'a> {
     multiline: bool,
+    pub(super) shift_enter: bool,
     hint: &'a str,
     width: Option<f32>,
     rows: usize,
@@ -760,6 +761,7 @@ impl<'a> TextEditSpec<'a> {
     pub fn singleline() -> Self {
         Self {
             multiline: false,
+            shift_enter: false,
             hint: "",
             width: None,
             rows: 3,
@@ -833,6 +835,9 @@ pub fn text_edit(ui: &mut egui::Ui, text: &mut String, spec: TextEditSpec<'_>) -
     }
     if spec.multiline {
         edit = edit.desired_rows(spec.rows);
+        if spec.shift_enter {
+            edit = edit.return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter));
+        }
     }
     if spec.password {
         edit = edit.password(true);

@@ -55,6 +55,8 @@ pub(crate) struct BackgroundTurn {
     pub(crate) chat_subagents: Vec<harness_core::agent::SubagentProgress>,
     pub(crate) cards: Vec<ToolCard>,
     pub(crate) busy: bool,
+    pub(crate) inbox: Arc<harness_core::inbox::Inbox>,
+    running_model: String,
     pub(crate) events: Option<tokio::sync::mpsc::Receiver<LoopEvent>>,
     pub(crate) approvals: Option<tokio::sync::mpsc::Sender<Approval>>,
     pub(crate) error: Option<String>,
@@ -137,6 +139,8 @@ pub struct App {
     pub(crate) chat_subagents: Vec<harness_core::agent::SubagentProgress>,
     pub(crate) cards: Vec<ToolCard>,
     pub(crate) busy: bool,
+    pub(crate) inbox: Arc<harness_core::inbox::Inbox>,
+    running_model: String,
     pub(crate) events: Option<tokio::sync::mpsc::Receiver<LoopEvent>>,
     pub(crate) approvals: Option<tokio::sync::mpsc::Sender<Approval>>,
 
@@ -355,6 +359,8 @@ impl App {
             busy: false,
             events: None,
             approvals: None,
+            inbox: Arc::default(),
+            running_model: String::new(),
             registry: ToolRegistry::new(auto_approve),
             mcp: Arc::new(Mutex::new(BTreeMap::new())),
             mcp_status: Vec::new(),
@@ -590,7 +596,7 @@ impl App {
     /// Park an actively streaming foreground session into `bg_turns` so it keeps
     /// running in parallel while the user switches to another chat.
     fn park_active_turn(&mut self) {
-        if !(self.busy || self.events.is_some()) {
+        if !(self.busy || self.events.is_some() || !self.inbox.is_empty()) {
             return;
         }
         let Some(sess) = self.session.take() else {
@@ -608,6 +614,8 @@ impl App {
                 busy: self.busy,
                 events: self.events.take(),
                 approvals: self.approvals.take(),
+                inbox: std::mem::take(&mut self.inbox),
+                running_model: std::mem::take(&mut self.running_model),
                 error: self.error.take(),
                 unread: false,
             },
@@ -628,6 +636,8 @@ impl App {
         self.busy = turn.busy;
         self.events = turn.events;
         self.approvals = turn.approvals;
+        self.inbox = turn.inbox;
+        self.running_model = turn.running_model;
         self.error = turn.error;
         true
     }
@@ -743,6 +753,7 @@ impl App {
         }
         if self.session.as_ref().map(|s| s.header.id.as_str()) == Some(id) {
             self.session = None;
+            self.inbox = Arc::default();
         }
         self.refresh_sessions();
     }
@@ -1834,7 +1845,7 @@ impl App {
         };
         if !spec.live
             || (!spec.local
-                && !matches!(spec.id, "openrouter" | "kilocode")
+                && !matches!(spec.id, "openrouter" | "kilocode" | "opencode" | "opencode-go")
                 && !harness_core::models::is_configured(spec))
         {
             return;
@@ -2258,7 +2269,7 @@ impl App {
 
     // ---- sending ----------------------------------------------------------
 
-    fn send(&mut self, ctx: &egui::Context) {
+    fn send(&mut self, ctx: &egui::Context, steer: bool) {
         // A command is never sent to the model, and runs even while a turn is
         // streaming — `/stop` has to work precisely then.
         let line = self.draft.trim().to_string();
@@ -2268,7 +2279,23 @@ impl App {
             self.run_command(ctx, &line);
             return;
         }
-        if self.busy || !ui::input::is_sendable(&self.draft, self.attachments.len()) {
+        if !ui::input::is_sendable(&self.draft, self.attachments.len()) {
+            return;
+        }
+        if self.busy {
+            if self.attachments.iter().any(Attachment::is_image)
+                && !harness_core::models::supports_images(&self.running_model)
+            {
+                self.error = Some("The running model cannot read images.".into());
+                return;
+            }
+            if self.inbox.submit(&mut self.draft, &mut self.attachments, steer) {
+                self.notes.clear();
+                self.error = None;
+                self.focus_composer = true;
+            } else {
+                self.error = Some("That run just finished. Press Send to start a new turn.".into());
+            }
             return;
         }
         self.error = None;
@@ -2392,7 +2419,7 @@ impl App {
             blank_slate,
         );
         if self.config.effective_permission().auto_approve() {
-            system.push_str("\n\nFull Access is active. For the requested work, use shell and file tools directly without asking for routine tool approval in chat.");
+            system.push_str("\n\nFull Access is active. Once the user’s intent is clear, use shell and file tools directly without asking for routine tool approval in chat.");
         }
         if let Some(target_notice) = self.config.active_target_profile().target.prompt_notice() {
             if !system.is_empty() {
@@ -2457,8 +2484,11 @@ impl App {
         };
 
         let (tx, rx) = tokio::sync::mpsc::channel(256);
+        self.running_model = self.current_model_id();
+        self.inbox.resume();
+        let inbox = Arc::clone(&self.inbox);
         self.rt.spawn(async move {
-            let _ = agent::run(input, tx).await;
+            let _ = agent::run_interactive(input, tx, inbox).await;
         });
 
         self.events = Some(rx);
@@ -2599,6 +2629,7 @@ impl App {
     /// Whatever has already streamed is saved as a partial assistant message
     /// in the conversation it belongs to — stopping should not erase the work.
     fn stop(&mut self) {
+        self.inbox.pause();
         if let Some(partial) = partial_assistant_message(&self.live) {
             if let Some(session) = self.session.as_mut() {
                 session.messages.push(partial);
@@ -2636,7 +2667,14 @@ impl App {
         for event in batch {
             self.apply_event(event);
         }
+        // Steer declines an outstanding approval before the agent can run that tool.
+        if self.inbox.steering() {
+            if let Some(card) = self.cards.iter().find(|c| c.awaiting_approval()) {
+                self.decide(&card.call_id.clone(), Approval::Reject);
+            }
+        }
         if finished {
+            self.inbox.pause();
             self.events = None;
             self.approvals = None;
             self.busy = false;
@@ -2737,7 +2775,15 @@ impl App {
                     }
                 }
             }
+            if turn.inbox.steering() {
+                if let Some(card) = turn.cards.iter_mut().find(|c| c.awaiting_approval()) {
+                    if turn.approvals.as_ref().is_some_and(|tx| tx.try_send(Approval::Reject).is_ok()) {
+                        card.decision = Some(Approval::Reject);
+                    }
+                }
+            }
             if bg_disconnected {
+                turn.inbox.pause();
                 turn.events = None;
                 turn.approvals = None;
                 turn.busy = false;
@@ -2910,7 +2956,7 @@ impl App {
                 self.persist();
             }
             LoopEvent::TurnComplete(message) => {
-                if self.speak_replies && !message.content.trim().is_empty() {
+                if message.role == "assistant" && self.speak_replies && !message.content.trim().is_empty() {
                     self.pending_speak = Some(message.content.clone());
                 }
                 if let Some(session) = self.session.as_mut() {
@@ -3564,7 +3610,8 @@ fn project_dir_is_usable(dir: &std::path::Path) -> bool {
 }
 
 const BASE_SYSTEM: &str = "\
-Execute tasks thoroughly using the autonomous engineering loop:
+Before acting, resolve material ambiguity about the target, location and intended behavior. If new evidence reveals competing interpretations, stop and ask one short question with concrete options. Wait for the reply. A correction invalidates the mistaken assumption. Never infer scope from recency or a matching name. Full Access grants tool permission only.
+For clear requests, execute tasks thoroughly using the autonomous engineering loop:
 1. For non-trivial multi-step work, maintain a live plan with `update_steps`.
 2. Batch independent `read_file`, `grep`, `glob`, and `list_files` calls in parallel, and delegate deep multi-file investigation or isolated checks to `spawn_subagent`.
 3. Verify every edit with tests, builds, or direct file inspection before reporting completion. Only state paths, symbols, and outputs actually observed.
@@ -3630,7 +3677,7 @@ pub(crate) fn system_message(prompt: &str, root: &std::path::Path) -> String {
     }
     let note = format!(
         "{}\n\nWorking directory: {}. The shell starts there and relative file paths resolve against it. \
-         A website's entry page should be index.html in that folder (or in dist/, out/ or \
+         Only for website tasks, the entry page should be index.html in that folder (or in dist/, out/ or \
          public/) so the Preview tab can show it.\n\n\
          Important instruction: When you use tools, after they execute you MUST always provide a \
          final response summarizing the outcome or answering the user directly. Never end your turn \
@@ -3849,7 +3896,10 @@ pub fn run_standalone() -> eframe::Result<()> {
     eframe::run_native(
         "ZEROFRAME",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            cc.egui_ctx.set_zoom_factor(0.8);
+            Ok(Box::new(App::new(cc)))
+        }),
     )
 }
 

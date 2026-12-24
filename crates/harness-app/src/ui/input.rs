@@ -4,11 +4,16 @@ use crate::theme;
 use egui::{Key, RichText, Ui};
 use harness_core::attach::Attachment;
 use harness_core::config::{EffortChoice, ModelChoice};
+use harness_core::inbox::Delivery;
 
 /// What the user did in the composer this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComposerAction {
     Send,
+    Steer,
+    Promote(u64),
+    Restore(u64),
+    Remove(u64),
     Stop,
     Attach,
     RemoveAttachment(usize),
@@ -32,6 +37,7 @@ pub struct ComposerState<'a> {
     pub effort: &'a mut EffortChoice,
     pub selected_model: Option<String>,
     pub busy: bool,
+    pub pending: &'a [(u64, String, Delivery)],
     pub tool_count: usize,
     pub voice: VoiceStatus,
     pub recording_secs: Option<f32>,
@@ -68,6 +74,29 @@ pub fn show(ui: &mut Ui, state: &mut ComposerState<'_>) -> Option<ComposerAction
         .rounding(egui::Rounding::same(12.0))
         .inner_margin(egui::Margin::symmetric(13.0, 10.0))
         .show(ui, |ui| {
+            let can_send = is_sendable(state.draft, state.attachments.len());
+            if !state.pending.is_empty() {
+                egui::ScrollArea::vertical().max_height(90.0).id_salt("queued-prompts").show(ui, |ui| {
+                    for (id, label, delivery) in state.pending {
+                        ui.push_id(*id, |ui| ui.horizontal(|ui| {
+                            if ui.small_button("✕").on_hover_text("Remove queued message").clicked() {
+                                action = Some(ComposerAction::Remove(*id));
+                            }
+                            if state.busy && *delivery != Delivery::Paused {
+                                let steering = *delivery == Delivery::Steer;
+                                if ui.add_enabled(!steering, egui::Button::new(if steering { "Steering…" } else { "Steer" }).small())
+                                    .on_hover_text("Use this message in the current run").clicked() {
+                                    action = Some(ComposerAction::Promote(*id));
+                                }
+                            } else if ui.add_enabled(!can_send, egui::Button::new("Edit").small()).clicked() {
+                                action = Some(ComposerAction::Restore(*id));
+                            }
+                            let prefix = if *delivery == Delivery::Paused { "Paused" } else { "Queued" };
+                            ui.add(egui::Label::new(format!("{prefix} · {label}")).truncate()).on_hover_text(label);
+                        }));
+                    }
+                });
+            }
             if !state.attachments.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
@@ -114,20 +143,26 @@ pub fn show(ui: &mut Ui, state: &mut ComposerState<'_>) -> Option<ComposerAction
             }
 
             let hint = if state.busy {
-                "Agent is working…  (type your next prompt or click Stop)"
+                "Enter to queue · Steer to redirect this run · Shift+Enter for a new line"
             } else {
                 "Describe your game, attach a file or type / for commands…"
             };
 
-            let response = crate::ui::text_edit(
-                ui,
-                state.draft,
-                crate::ui::TextEditSpec::multiline()
-                    .hint(hint)
-                    .rows(2)
-                    .frame(false)
-                    .width(f32::INFINITY),
-            );
+            let mut spec = crate::ui::TextEditSpec::multiline()
+                .hint(hint).rows(2).frame(false).width(f32::INFINITY);
+            spec.shift_enter = true;
+            // The parent allocates zero initial height. Shrink short drafts to fit.
+            let limit = (ui.ctx().screen_rect().height() * 0.3).clamp(64.0, 220.0);
+            let response = egui::ScrollArea::vertical()
+                .id_salt("prompt")
+                .min_scrolled_height(limit)
+                .max_height(limit)
+                .auto_shrink([false, true])
+                .drag_to_scroll(false)
+                .animated(false)
+                .show(ui, |ui| crate::ui::text_edit(ui, state.draft, spec))
+                .inner;
+            let can_send = is_sendable(state.draft, state.attachments.len());
             if state.request_focus {
                 response.request_focus();
             }
@@ -135,13 +170,23 @@ pub fn show(ui: &mut Ui, state: &mut ComposerState<'_>) -> Option<ComposerAction
             ui.memory_mut(|m| m.data.insert_temp(focus_flag_id, now_focused));
 
             // Enter sends; Shift+Enter inserts a newline.
-            if now_focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
-                action = Some(ComposerAction::Send);
+            if now_focused {
+                ui.input_mut(|i| {
+                    // egui's consume_key(NONE, Enter) also matches Shift+Enter.
+                    i.events.retain(|event| {
+                        if matches!(event, egui::Event::Key {
+                            key: Key::Enter, pressed: true, modifiers, ..
+                        } if modifiers.is_none()) {
+                            action = Some(ComposerAction::Send);
+                            return false;
+                        }
+                        true
+                    });
+                });
             }
 
             ui.add_space(4.0);
-            // Place Send/Stop FIRST on the right so narrow center columns wrap
-            // left-hand controls cleanly without ever colliding with Send.
+            // Reserve the right edge for turn controls before sizing the model picker.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if state.busy {
@@ -162,20 +207,21 @@ pub fn show(ui: &mut Ui, state: &mut ComposerState<'_>) -> Option<ComposerAction
                     {
                         action = Some(ComposerAction::Stop);
                     }
-                } else {
-                    let can_send = is_sendable(state.draft, state.attachments.len());
-                    let send_lbl = if ui.available_width() < 260.0 {
-                        "Send"
-                    } else {
-                        "Send  ↵"
-                    };
-                    if crate::ui::primary_button(ui, send_lbl, can_send).clicked() {
-                        action = Some(ComposerAction::Send);
-                    }
+                } else if crate::ui::primary_button(ui, "Send  ↵", can_send).clicked() && can_send {
+                    action = Some(ComposerAction::Send);
+                }
+                let active = state.busy && can_send;
+                if ui.add_enabled(active, egui::Button::new("Steer").min_size(egui::vec2(58.0, 26.0)))
+                    .on_hover_text("Redirect the current run after any active tool finishes").clicked() {
+                    action = Some(ComposerAction::Steer);
+                }
+                if ui.add_enabled_ui(active, |ui| crate::ui::primary_button(ui, "Queue  ↵", active))
+                    .inner.on_hover_text("Run after the current answer").clicked() {
+                    action = Some(ComposerAction::Send);
                 }
 
                 let remain = ui.available_width().max(40.0);
-                let skinny = remain < 230.0;
+                let skinny = remain < 310.0;
                 ui.allocate_ui_with_layout(
                     egui::vec2(remain, 26.0),
                     egui::Layout::left_to_right(egui::Align::Center),
@@ -379,6 +425,7 @@ mod tests {
                         effort: &mut effort,
                         selected_model: None,
                         busy: false,
+                        pending: &[],
                         tool_count: 0,
                         voice: VoiceStatus::Idle,
                         recording_secs: None,
@@ -395,6 +442,56 @@ mod tests {
         assert!(composer_holds_focus_after_frame(true));
         assert!(!composer_holds_focus_after_frame(false));
     }
+
+    #[test]
+    fn enter_submits_idle_and_busy_while_shift_enter_inserts_a_line() {
+        for busy in [false, true] {
+            let ctx = egui::Context::default();
+            let mut draft = String::from("hello");
+            for (frame, modifiers) in [
+                None,
+                Some(egui::Modifiers::SHIFT),
+                Some(egui::Modifiers::NONE),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut raw = egui::RawInput::default();
+                if let Some(modifiers) = modifiers {
+                    raw.events.push(egui::Event::Key {
+                        key: Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+                let mut action = None;
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = show(
+                            ui,
+                            &mut ComposerState {
+                                draft: &mut draft,
+                                attachments: &[],
+                                model: &mut ModelChoice::V4Pro,
+                                effort: &mut EffortChoice::Max,
+                                selected_model: None,
+                                busy,
+                                pending: &[],
+                                tool_count: 0,
+                                voice: VoiceStatus::Idle,
+                                recording_secs: None,
+                                request_focus: frame == 0,
+                            },
+                        );
+                    });
+                });
+                assert_eq!(action, (frame == 2).then_some(ComposerAction::Send));
+                assert_eq!(draft.matches('\n').count(), usize::from(frame > 0));
+            }
+        }
+     }
 
     #[test]
     fn labels_match_api_model_ids() {

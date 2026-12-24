@@ -970,6 +970,7 @@ impl App {
                                             Some(self.config.model_id.trim().to_string())
                                         },
                                         busy: self.busy,
+                                        pending: &self.inbox.preview(),
                                         tool_count: self.registry.len(),
                                         voice: self.voice_status,
                                         recording_secs,
@@ -1074,7 +1075,23 @@ impl App {
                 });
 
             match composer_action {
-                Some(ComposerAction::Send) => self.send(ctx),
+                Some(ComposerAction::Send) => self.send(ctx, false),
+                Some(ComposerAction::Steer) => self.send(ctx, true),
+                Some(ComposerAction::Promote(id)) => {
+                    self.inbox.steer(id);
+                    self.focus_composer = true;
+                }
+                Some(ComposerAction::Remove(id)) => {
+                    self.inbox.remove(id);
+                    self.focus_composer = true;
+                }
+                Some(ComposerAction::Restore(id)) => {
+                    if let Some((text, files)) = self.inbox.remove(id) {
+                        self.draft = text;
+                        self.attachments = files;
+                        self.focus_composer = true;
+                    }
+                }
                 Some(ComposerAction::Stop) => self.stop(),
                 Some(ComposerAction::Attach) => self.attach_files(),
                 Some(ComposerAction::RemoveAttachment(i)) => self.remove_attachment(i),
