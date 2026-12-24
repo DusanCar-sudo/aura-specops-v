@@ -1055,18 +1055,33 @@ pub fn save_config_json(cfg: &AuraConfigJson) -> std::io::Result<()> {
 /// Store the API key with 0600 permissions.
 pub fn store_api_key(key: &str) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = config_dir();
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("credentials");
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)?;
-    writeln!(f, "api_key={key}")?;
-    f.flush()
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)?;
+        writeln!(f, "api_key={key}")?;
+        f.flush()
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows: the per-user profile directory already gates access;
+        // std's OpenOptions has no mode(0o600) equivalent here.
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)?;
+        writeln!(f, "api_key={key}")?;
+        f.flush()
+    }
 }
 
 /// Starter `plugins.toml`, written once so there is something to edit.
