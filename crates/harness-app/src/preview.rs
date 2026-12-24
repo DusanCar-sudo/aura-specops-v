@@ -11,7 +11,9 @@
 //!   device or emulator attached the screen comes back through
 //!   `adb exec-out screencap -p`.
 //! * **game** — a Godot project or a runnable binary. The binary is spawned
-//!   and its window is grabbed through sway + `grim`.
+//!   and its window is grabbed through the session's own capture tool:
+//!   sway/wlroots + `grim`, X11 + `xdotool`/`import` (or `scrot`/`ffmpeg`),
+//!   and Windows + a `PrintWindow` PowerShell helper.
 //!
 //! Nothing in here touches egui: every job returns PNG bytes (or an error)
 //! and the UI decides what to do with them.
@@ -58,6 +60,13 @@ const SKIP_DIRS: &[&str] = &[
     ".cargo",
     "Pods",
     ".idea",
+    // Engine caches, not content: Godot's import cache changes on every
+    // editor open and would trip the watch-mode auto-refresh forever.
+    ".godot",
+    // Unity's imported-asset cache. Same story.
+    "Library",
+    // C# intermediate output.
+    "obj",
 ];
 
 /// Which kind of artifact to look for. `Auto` walks them in order of how
@@ -736,23 +745,204 @@ fn adb_screenshot() -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// Find a window by title/app id and capture exactly its rectangle.
+
+/// Capture the game window. The route depends on the session: sway/wlroots
+/// grabs a window rectangle through `grim`, X11 uses `xdotool`+`import` (or
+/// full-screen fallbacks), and Windows drives `PrintWindow` via PowerShell.
 fn window_screenshot(hint: &str) -> Result<Vec<u8>, String> {
-    let rect = find_window_rect(hint).ok_or_else(|| format!("no window matching `{hint}`"))?;
-    let geom = format!("{},{} {}x{}", rect.0, rect.1, rect.2, rect.3);
+    #[cfg(windows)]
+    {
+        windows_window_screenshot(hint)
+    }
+    #[cfg(not(windows))]
+    {
+        unix_window_screenshot(hint)
+    }
+}
+
+/// Which capture backend a session would use. Pure, so the choice is
+/// testable without a compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureRoute {
+    /// sway or another compositor exposing `swaymsg`: `grim` with a window
+    /// rectangle.
+    Sway,
+    /// Wayland without `swaymsg` (GNOME/KDE): `grim` can only take the full
+    /// output, and only where the compositor supports wlr-screencopy.
+    WaylandGeneric,
+    /// X11: `xdotool` + ImageMagick `import`, with full-screen fallbacks.
+    X11,
+    /// Windows: PowerShell `PrintWindow` helper.
+    Windows,
+    /// No graphical session detected at all.
+    Unavailable,
+}
+
+/// Pure backend selection for [`window_screenshot`].
+pub fn capture_route(
+    is_windows: bool,
+    has_sway: bool,
+    has_wayland: bool,
+    has_x11: bool,
+) -> CaptureRoute {
+    if is_windows {
+        return CaptureRoute::Windows;
+    }
+    if has_sway {
+        return CaptureRoute::Sway;
+    }
+    if has_wayland {
+        return CaptureRoute::WaylandGeneric;
+    }
+    if has_x11 {
+        return CaptureRoute::X11;
+    }
+    CaptureRoute::Unavailable
+}
+
+#[cfg(not(windows))]
+fn unix_window_screenshot(hint: &str) -> Result<Vec<u8>, String> {
+    let has_sway = std::env::var_os("SWAYSOCK").is_some();
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let has_x11 = std::env::var_os("DISPLAY").is_some();
+    match capture_route(false, has_sway, has_wayland, has_x11) {
+        CaptureRoute::Sway => wayland_window_screenshot(hint),
+        CaptureRoute::WaylandGeneric => grim_capture(None).map_err(|_| {
+            "this Wayland compositor does not support grim; window capture needs sway, Hyprland or another wlroots compositor".to_string()
+        }),
+        CaptureRoute::X11 => x11_window_screenshot(hint),
+        CaptureRoute::Windows => unreachable!("windows route on unix"),
+        CaptureRoute::Unavailable => Err(
+            "no graphical session detected (neither Wayland nor X11) — cannot capture".into(),
+        ),
+    }
+}
+
+/// The sway/wlroots path: find the window rectangle, then grab exactly it.
+#[cfg(not(windows))]
+fn wayland_window_screenshot(hint: &str) -> Result<Vec<u8>, String> {
+    let rect = find_window_rect(hint);
+    if rect.is_none() && hint.is_empty() {
+        // Nothing matched and the pick_view rules refused a self-portrait.
+        return Err("no window matching the game and the harness itself is focused".into());
+    }
+    grim_capture(rect)
+}
+
+#[cfg(not(windows))]
+fn grim_capture(rect: Option<(i32, i32, u32, u32)>) -> Result<Vec<u8>, String> {
     let out = std::env::temp_dir().join(format!("aura-win-{}.png", std::process::id()));
     let _ = std::fs::remove_file(&out);
-    let status = std::process::Command::new("grim")
-        .args(["-g", &geom])
-        .arg(&out)
-        .status()
-        .map_err(|e| format!("grim: {e}"))?;
+    let mut cmd = std::process::Command::new("grim");
+    if let Some((x, y, w, h)) = rect {
+        cmd.args(["-g", &format!("{x},{y} {w}x{h}")]);
+    }
+    let status = cmd.arg(&out).status().map_err(|e| format!("grim: {e}"))?;
     if !status.success() {
         return Err("grim failed".into());
     }
     let bytes = std::fs::read(&out).map_err(|e| format!("capture: {e}"))?;
     let _ = std::fs::remove_file(&out);
     Ok(bytes)
+}
+
+/// X11: capture just the hinted window via xdotool + ImageMagick, or fall
+/// back to a full-screen grab.
+#[cfg(not(windows))]
+fn x11_window_screenshot(hint: &str) -> Result<Vec<u8>, String> {
+    let out = std::env::temp_dir().join(format!("aura-win-{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let read_png = || -> Result<Vec<u8>, String> {
+        let bytes = std::fs::read(&out).map_err(|e| format!("capture: {e}"))?;
+        if bytes.len() < 64 {
+            return Err("the capture came back empty".into());
+        }
+        Ok(bytes)
+    };
+
+    // Preferred: an exact window grab by title.
+    if !hint.is_empty() {
+        if let (Some(xdotool), Some(import)) = (which(&["xdotool"]), which(&["import"])) {
+            if let Ok(ids) = std::process::Command::new(xdotool)
+                .args(["search", "--onlyvisible", "--name", hint])
+                .output()
+            {
+                let id = String::from_utf8_lossy(&ids.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                    let status = std::process::Command::new(import)
+                        .args(["-window", &id])
+                        .arg(&out)
+                        .status()
+                        .map_err(|e| format!("import: {e}"))?;
+                    if status.success() {
+                        return read_png();
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallbacks for a full-screen grab, in order of availability.
+    for tool in ["scrot", "maim"] {
+        if let Some(bin) = which(&[tool]) {
+            let status = std::process::Command::new(bin)
+                .arg(&out)
+                .status()
+                .map_err(|e| format!("{tool}: {e}"))?;
+            if status.success() {
+                return read_png();
+            }
+        }
+    }
+    if let Some(ffmpeg) = which(&["ffmpeg"]) {
+        let dims = which(&["xdpyinfo"]).and_then(|xdpyinfo| {
+            std::process::Command::new(xdpyinfo)
+                .output()
+                .ok()
+                .and_then(|o| {
+                    String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
+                        let l = l.trim();
+                        if l.starts_with("dimensions:") {
+                            l.split_whitespace().nth(1).map(|s| s.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                })
+        });
+        if let Some(dims) = dims {
+            let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
+            let status = std::process::Command::new(ffmpeg)
+                .args([
+                    "-y",
+                    "-f",
+                    "x11grab",
+                    "-video_size",
+                    &dims,
+                    "-i",
+                    &display,
+                    "-frames:v",
+                    "1",
+                ])
+                .arg(&out)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|e| format!("ffmpeg: {e}"))?;
+            if status.success() {
+                return read_png();
+            }
+        }
+    }
+    Err(
+        "X11 capture needs `xdotool` + ImageMagick (`import`), or `scrot`, or `ffmpeg` — none found"
+            .into(),
+    )
 }
 
 /// (x, y, w, h) of the first sway window whose title, app id or class
@@ -848,6 +1038,196 @@ pub fn pick_view(tree: &serde_json::Value, hint: &str) -> Option<(i32, i32, u32,
         return None;
     }
     found.focused_other
+}
+
+/// Windows: PowerShell + `PrintWindow` (renders even background windows with
+/// PW_RENDERFULLCONTENT), falling back to a full virtual-screen grab.
+#[cfg(windows)]
+fn windows_window_screenshot(hint: &str) -> Result<Vec<u8>, String> {
+    let script = windows_capture_script();
+    let ps = std::env::temp_dir().join("aura-win-capture.ps1");
+    std::fs::write(&ps, script).map_err(|e| format!("write helper: {e}"))?;
+    let out = std::env::temp_dir().join(format!("aura-win-{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&ps)
+        .args(["-Hint", hint])
+        .arg("-Out")
+        .arg(&out)
+        .output()
+        .map_err(|e| format!("powershell: {e}"))?;
+    if status.status.success() {
+        if let Ok(bytes) = std::fs::read(&out) {
+            if bytes.len() >= 64 {
+                let _ = std::fs::remove_file(&out);
+                return Ok(bytes);
+            }
+        }
+    }
+    let why = String::from_utf8_lossy(&status.stderr);
+    let why = why
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    Err(format!(
+        "windows capture failed{}",
+        if why.is_empty() {
+            String::new()
+        } else {
+            format!(": {why}")
+        }
+    ))
+}
+
+/// The PowerShell helper: find the largest visible window whose title
+/// contains the hint, PrintWindow it, else CopyFromScreen the whole
+/// virtual screen.
+#[cfg(windows)]
+fn windows_capture_script() -> String {
+    r#"
+param([string]$Hint, [string]$Out)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class AuraCap {
+    public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+    [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+$best = [IntPtr]::Zero; $bestArea = 0
+$cb = [AuraCap+EnumProc]{ param($h, $lp)
+    if ([AuraCap]::IsWindowVisible($h)) {
+        $sb = New-Object System.Text.StringBuilder 512
+        [void][AuraCap]::GetWindowText($h, $sb, 512)
+        $title = $sb.ToString()
+        if ($title -and $title.ToLower().Contains($Hint.ToLower())) {
+            $r = New-Object AuraCap+RECT
+            [void][AuraCap]::GetWindowRect($h, [ref]$r)
+            $area = ($r.Right - $r.Left) * ($r.Bottom - $r.Top)
+            if ($area -gt $bestArea) { $bestArea = $area; $best = $h }
+        }
+    }
+    return $true
+}
+[void][AuraCap]::EnumWindows($cb)
+if ($best -ne [IntPtr]::Zero) {
+    $r = New-Object AuraCap+RECT
+    [void][AuraCap]::GetWindowRect($best, [ref]$r)
+    $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+    if ($w -gt 0 -and $h -gt 0) {
+        $bmp = New-Object System.Drawing.Bitmap $w, $h
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $dc = $g.GetHdc()
+        $ok = [AuraCap]::PrintWindow($best, $dc, 2)
+        $g.ReleaseHdc($dc); $g.Dispose()
+        if ($ok) { $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); exit 0 }
+        $bmp.Dispose()
+    }
+}
+# Fallback: the whole virtual screen.
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+$bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $bmp.Dispose()
+exit 0
+"#
+    .to_string()
+}
+
+/// Persistent home for preview captures, so "send to agent" can attach a
+/// stable file instead of raw bytes. XDG data dir on Unix,
+/// `%LOCALAPPDATA%` on Windows; `None` when even the home is unknown.
+pub fn captures_dir() -> Option<PathBuf> {
+    let base = if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+        PathBuf::from(x)
+    } else if let Some(h) = std::env::var_os("HOME") {
+        PathBuf::from(h).join(".local/share")
+    } else if let Some(app) = std::env::var_os("LOCALAPPDATA") {
+        PathBuf::from(app)
+    } else {
+        return None;
+    };
+    Some(base.join("zeroframe").join("preview-captures"))
+}
+
+/// Write one capture to the captures dir with a timestamped name. Returns
+/// the file path, or `None` when the disk refused (the preview still shows).
+pub fn save_capture_png(bytes: &[u8]) -> Option<PathBuf> {
+    let dir = captures_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+    let path = dir.join(format!("capture-{stamp}.png"));
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
+/// True when a single artifact's mtime moved past `since`.
+pub fn path_changed_since(path: &Path, since: SystemTime) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map(|m| m > since)
+        .unwrap_or(false)
+}
+
+/// What kind of project this is and which bundled workflows fit it. The
+/// preview tab surfaces this so the right skills get pinned without the
+/// user knowing the skill ids. Several hints can apply (a Godot project
+/// with Blender assets is a normal combination).
+pub fn engine_hint(root: &Path) -> Vec<(&'static str, &'static [&'static str])> {
+    let mut hints: Vec<(&'static str, &'static [&'static str])> = Vec::new();
+    if root.join("project.godot").is_file() {
+        hints.push((
+            "Godot",
+            &["godot-game-playtest", "level-design", "game-prototype"],
+        ));
+    }
+    if root.join("Assets").is_dir()
+        && (root.join("ProjectSettings").is_dir() || find_ext(root, "csproj", 2).is_some())
+    {
+        hints.push(("Unity", &["unity-game-playtest", "game-prototype"]));
+    }
+    if let Ok(text) = std::fs::read_to_string(root.join("Cargo.toml")) {
+        if ["bevy", "ggez", "macroquad"].iter().any(|n| text.contains(n)) {
+            hints.push((
+                "Rust game",
+                &["bevy-game-loop", "game-feel", "game-prototype"],
+            ));
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
+        if ["phaser", "\"three\"", "pixi.js"]
+            .iter()
+            .any(|n| text.contains(n))
+        {
+            hints.push((
+                "Web game",
+                &["playwright-web-build-check", "game-prototype"],
+            ));
+        }
+    }
+    if find_ext(root, "blend", 2).is_some() {
+        hints.push(("Blender assets", &["blender", "blender-3d-modeling"]));
+    }
+    hints
 }
 
 /// True when any file under `root` changed after `since`. Bounded, so it can
@@ -1166,6 +1546,52 @@ mod tests {
             "nothing is newer than the future"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn capture_route_prefers_the_native_backend() {
+        use CaptureRoute as R;
+        assert_eq!(capture_route(true, false, false, false), R::Windows);
+        assert_eq!(capture_route(false, true, true, true), R::Sway);
+        assert_eq!(capture_route(false, false, true, true), R::WaylandGeneric);
+        assert_eq!(capture_route(false, false, false, true), R::X11);
+        assert_eq!(capture_route(false, false, false, false), R::Unavailable);
+    }
+
+    #[test]
+    fn path_changed_since_tracks_one_file() {
+        let p = tmp("single").join("artifact.bin");
+        std::fs::write(&p, b"bin").unwrap();
+        assert!(path_changed_since(&p, SystemTime::now() - Duration::from_secs(60)));
+        assert!(!path_changed_since(&p, SystemTime::now() + Duration::from_secs(5)));
+        assert!(!path_changed_since(Path::new("/does/not/exist"), SystemTime::UNIX_EPOCH));
+    }
+
+    #[test]
+    fn engine_hint_recognises_engines_and_blender_assets() {
+        let d = tmp("hint");
+        assert!(engine_hint(&d).is_empty(), "an empty dir has no hint");
+        std::fs::write(d.join("project.godot"), "[application]").unwrap();
+        let hints = engine_hint(&d);
+        assert!(
+            hints
+                .iter()
+                .any(|(e, s)| *e == "Godot" && s.contains(&"godot-game-playtest"))
+        );
+        std::fs::write(d.join("hero.blend"), b"BLEND").unwrap();
+        assert!(engine_hint(&d).iter().any(|(e, _)| *e == "Blender assets"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn captures_land_in_a_writable_dir_with_png_names() {
+        let data = tmp("captures-root");
+        std::env::set_var("XDG_DATA_HOME", &data);
+        let path = save_capture_png(&[0x89, b'P', b'N', b'G']).expect("save");
+        assert!(path.starts_with(&data), "honours XDG_DATA_HOME: {path:?}");
+        assert!(path.extension().and_then(|e| e.to_str()) == Some("png"));
+        assert!(std::fs::read(&path).is_ok());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     fn get(url: &str) -> String {

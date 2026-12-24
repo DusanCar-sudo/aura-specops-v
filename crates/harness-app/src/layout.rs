@@ -650,7 +650,25 @@ impl App {
                                 });
                         }
                         RightTab::Preview => {
-                            ui::preview::show(ui, ctx, &mut self.preview, &project_root);
+                            if let Some(act) =
+                                ui::preview::show(ui, ctx, &mut self.preview, &project_root)
+                            {
+                                match act {
+                                    ui::preview::PreviewAction::Attach(path) => {
+                                        self.add_attachments(vec![path]);
+                                    }
+                                    ui::preview::PreviewAction::Send(path) => {
+                                        self.add_attachments(vec![path]);
+                                        if self.draft.trim().is_empty() {
+                                            self.draft = "New preview capture attached. \
+                                                          Compare it with the previous frame \
+                                                          and fix visible regressions."
+                                                .into();
+                                        }
+                                        self.send(ctx, false);
+                                    }
+                                }
+                            }
                         }
                         RightTab::Plugins => {
                             egui::ScrollArea::vertical()

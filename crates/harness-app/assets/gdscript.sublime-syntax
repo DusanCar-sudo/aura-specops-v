@@ -1,0 +1,116 @@
+%YAML 1.2
+---
+name: GDScript
+file_extensions:
+  - gd
+scope: source.gdscript
+
+variables:
+  identifier: '[A-Za-z_][A-Za-z0-9_]*'
+  control_keywords: 'if|elif|else|for|while|match|return|pass|break|continue|await|yield'
+  decl_keywords: 'func|var|const|extends|class_name|signal|enum|static|void'
+  operator_words: 'and|or|not|in|is|as'
+
+contexts:
+  main:
+    - include: comments
+    - include: strings
+    - match: '@{{identifier}}'
+      scope: storage.modifier.annotation.gdscript
+    - match: '\b({{control_keywords}})\b'
+      scope: keyword.control.flow.gdscript
+    - match: '\b({{decl_keywords}})\b'
+      scope: keyword.declaration.gdscript
+    - match: '\b({{operator_words}})\b'
+      scope: keyword.operator.word.gdscript
+    - match: '\b(true|false|null|self|super|PI|TAU|INF|NAN)\b'
+      scope: constant.language.gdscript
+    - match: '\b(int|float|bool|String|Array|Dictionary|Vector2|Vector2i|Vector3|Vector3i|Color|Rect2|Transform2D|Transform3D|Plane|Quaternion|AABB|Basis|NodePath|RID|Object|Callable|Signal|Node|Node2D|Node3D|Control|CanvasItem|Sprite2D|Sprite3D|Mesh|MeshInstance2D|MeshInstance3D|Camera2D|Camera3D|CollisionShape2D|CollisionShape3D|Area2D|Area3D|Body2D|RigidBody2D|RigidBody3D|CharacterBody2D|CharacterBody3D|StaticBody2D|StaticBody3D|Timer|AnimationPlayer|AudioStreamPlayer|Label|Button|Panel|TextureRect|PackedScene|PackedByteArray|Resource|Input|InputEvent|OS|Engine|Time|JSON|FileAccess|DirAccess|Tween|RayCast2D|RayCast3D)\b'
+      scope: support.type.gdscript
+    - match: '\b(print|printerr|push_error|push_warning|str|range|len|abs|min|max|clamp|lerp|sqrt|pow|floor|ceil|round|randi|randf|randf_range|randi_range|load|preload|inst_to_dict|weakref|typeof|type_string|assert|is_instance_valid|hash|deg_to_rad|rad_to_deg|sin|cos|tan|atan2|wrapf|wrapi|move_toward|ease|smoothstep|remap|snapped)\s*(?=\()'
+      captures:
+        1: support.function.builtin.gdscript
+    - match: '\b(\d+|0x[0-9a-fA-F]+|0b[01]+|0o[0-7]+)(\.(\d+(_\d+)*))?([eE][+-]?\d+)?\b'
+      scope: constant.numeric.gdscript
+    - match: '{{identifier}}(?=\s*\()'
+      scope: variable.function.gdscript
+    - match: '=>'
+      scope: keyword.operator.arrow.gdscript
+    - match: '[+\-*/%<>=!&|^~]'
+      scope: keyword.operator.gdscript
+    - match: '[()\[\]{}]'
+      scope: punctuation.gdscript
+    - match: '[:,.;]'
+      scope: punctuation.separator.gdscript
+
+  comments:
+    - match: '#'
+      scope: punctuation.definition.comment.gdscript
+      push: line_comment
+
+  line_comment:
+    - meta_scope: comment.line.number-sign.gdscript
+    - match: $
+      pop: true
+
+  strings:
+    - match: '"""'
+      scope: punctuation.definition.string.begin.gdscript
+      push: triple_double_string
+    - match: "'''"
+      scope: punctuation.definition.string.begin.gdscript
+      push: triple_single_string
+    - match: '"'
+      scope: punctuation.definition.string.begin.gdscript
+      push: double_quoted_string
+    - match: "'"
+      scope: punctuation.definition.string.begin.gdscript
+      push: single_quoted_string
+    - match: 'r"'
+      scope: punctuation.definition.string.begin.gdscript
+      push: raw_double_string
+    - match: "r'"
+      scope: punctuation.definition.string.begin.gdscript
+      push: raw_single_string
+
+  triple_double_string:
+    - meta_scope: string.quoted.double.triple.gdscript
+    - match: '"""'
+      scope: punctuation.definition.string.end.gdscript
+      pop: true
+
+  triple_single_string:
+    - meta_scope: string.quoted.single.triple.gdscript
+    - match: "'''"
+      scope: punctuation.definition.string.end.gdscript
+      pop: true
+
+  double_quoted_string:
+    - meta_scope: string.quoted.double.gdscript
+    - match: '\\.'
+      scope: constant.character.escape.gdscript
+    - match: '%[sdif]|%s'
+      scope: constant.character.format.gdscript
+    - match: '"'
+      scope: punctuation.definition.string.end.gdscript
+      pop: true
+
+  single_quoted_string:
+    - meta_scope: string.quoted.single.gdscript
+    - match: '\\.'
+      scope: constant.character.escape.gdscript
+    - match: "'"
+      scope: punctuation.definition.string.end.gdscript
+      pop: true
+
+  raw_double_string:
+    - meta_scope: string.quoted.double.raw.gdscript
+    - match: '"'
+      scope: punctuation.definition.string.end.gdscript
+      pop: true
+
+  raw_single_string:
+    - meta_scope: string.quoted.single.raw.gdscript
+    - match: "'"
+      scope: punctuation.definition.string.end.gdscript
+      pop: true

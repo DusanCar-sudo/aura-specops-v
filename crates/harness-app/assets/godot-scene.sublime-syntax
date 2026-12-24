@@ -1,0 +1,47 @@
+%YAML 1.2
+---
+name: Godot Scene
+file_extensions:
+  - tscn
+  - tres
+  - escn
+  - godot
+  - cfg
+scope: source.godot-scene
+
+contexts:
+  main:
+    - match: '^[;#].*$'
+      scope: comment.line.semicolon.godot-scene
+    - match: '^\s*(\[)(gd_scene|gd_resource|ext_resource|sub_resource|node|resource|connection|editable|gd_script_class)([^\]]*)(\])'
+      captures:
+        1: punctuation.definition.section.godot-scene
+        2: entity.name.section.godot-scene
+        3: meta.section.arguments.godot-scene
+        4: punctuation.definition.section.godot-scene
+    - match: '\b(Color|ExtResource|SubResource|NodePath|Vector2|Vector2i|Vector3|Vector3i|Rect2|Transform2D|Transform3D|Basis|Quaternion|AABB|Plane|PackedStringArray|PackedInt32Array|PackedFloat32Array|PackedVector3Array|PackedColorArray)\s*(?=\()'
+      captures:
+        1: support.function.constructor.godot-scene
+    - match: '\b(true|false|null|inf|nan)\b'
+      scope: constant.language.godot-scene
+    - match: '(&"|\")'
+      scope: punctuation.definition.string.begin.godot-scene
+      push: double_quoted_string
+    - match: '&'
+      scope: keyword.operator.nodepath.godot-scene
+    - match: '\b(-?(0x[0-9a-fA-F]+|\d+)(\.(\d+))?([eE][+-]?\d+)?\b)'
+      scope: constant.numeric.godot-scene
+    - match: '='
+      scope: keyword.operator.assignment.godot-scene
+    - match: '[(),[\]]'
+      scope: punctuation.godot-scene
+    - match: '^\s*[A-Za-z_][A-Za-z0-9_/]*(?=\s*=)'
+      scope: variable.other.property.godot-scene
+
+  double_quoted_string:
+    - meta_scope: string.quoted.double.godot-scene
+    - match: '\\.'
+      scope: constant.character.escape.godot-scene
+    - match: '"'
+      scope: punctuation.definition.string.end.godot-scene
+      pop: true

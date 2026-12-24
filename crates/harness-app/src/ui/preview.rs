@@ -12,6 +12,27 @@ use std::time::{Duration, Instant, SystemTime};
 /// A finished capture: generation tag, then the PNG or the reason it failed.
 type Shot = (u64, Result<Vec<u8>, String>);
 
+/// One saved capture in the session history: the file on disk plus a short
+/// human label for the strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureFrame {
+    pub path: std::path::PathBuf,
+    pub label: String,
+}
+
+/// What the preview pane wants the rest of the app to do with a capture.
+/// The pane itself never touches the composer: it reports, layout applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewAction {
+    /// Add the capture to the composer as an attachment.
+    Attach(std::path::PathBuf),
+    /// Attach the capture and send a turn right away (the auto-send loop).
+    Send(std::path::PathBuf),
+}
+
+/// How many saved captures the strip remembers.
+const HISTORY_CAP: usize = 12;
+
 /// Everything the Preview tab needs between frames.
 pub struct PreviewState {
     /// What detection found under the current root.
@@ -25,6 +46,17 @@ pub struct PreviewState {
     /// Native pixel size of `shot`, for aspect-correct layout.
     pub shot_size: [f32; 2],
     pub shot_at: Option<Instant>,
+    /// The capture before the last one, for the compare view.
+    pub prev_shot: Option<egui::TextureHandle>,
+    pub prev_size: [f32; 2],
+    /// Side-by-side previous vs current.
+    pub compare: bool,
+    /// Saved captures this session, oldest first, capped at `HISTORY_CAP`.
+    pub history: Vec<CaptureFrame>,
+    /// Attach every finished capture to the composer automatically.
+    pub auto_send: bool,
+    /// A capture finished and wants delivery to the agent.
+    pending: Option<PreviewAction>,
     /// A capture is in flight.
     pub busy: bool,
     /// Re-render automatically when the build changes.
@@ -59,6 +91,12 @@ impl PreviewState {
             shot: None,
             shot_size: [0.0, 0.0],
             shot_at: None,
+            prev_shot: None,
+            prev_size: [0.0, 0.0],
+            compare: false,
+            history: Vec::new(),
+            auto_send: false,
+            pending: None,
             busy: false,
             auto: true,
             generation: 0,
@@ -214,16 +252,46 @@ impl PreviewState {
                         return;
                     }
                     let color = egui::ColorImage::from_rgba_unmultiplied([w, h], rgba.as_raw());
-                    self.shot =
-                        Some(ctx.load_texture("aura-preview", color, egui::TextureOptions::LINEAR));
+                    let tex =
+                        ctx.load_texture("aura-preview", color, egui::TextureOptions::LINEAR);
+                    // Demote the previous frame so the compare view can show
+                    // what actually changed.
+                    self.prev_shot = self.shot.take();
+                    self.prev_size = self.shot_size;
+                    self.shot = Some(tex);
                     self.shot_size = [w as f32, h as f32];
                     self.shot_at = Some(Instant::now());
                     self.error = None;
+                    // Persist the capture: the agent loop needs a real file
+                    // to attach, and the history strip needs it too.
+                    if let Some(path) = preview::save_capture_png(&bytes) {
+                        let label = chrono::Local::now().format("%H:%M:%S").to_string();
+                        self.record_capture(path, label);
+                    }
                 }
                 Err(e) => self.error = Some(format!("cannot decode the capture: {e}")),
             },
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// File a finished capture into the history strip and, with auto-send on,
+    /// queue it for delivery to the agent.
+    fn record_capture(&mut self, path: PathBuf, label: String) {
+        self.history.push(CaptureFrame { path, label });
+        if self.history.len() > HISTORY_CAP {
+            self.history.remove(0);
+        }
+        if self.auto_send {
+            if let Some(frame) = self.history.last() {
+                self.pending = Some(PreviewAction::Send(frame.path.clone()));
+            }
+        }
+    }
+
+    /// Take a pending action produced by an automatic capture (auto-send).
+    pub fn take_pending(&mut self) -> Option<PreviewAction> {
+        self.pending.take()
     }
 
     /// Capture size for the next web render: keep it close to the panel so
@@ -272,6 +340,26 @@ impl PreviewState {
                     self.force_rescan(&root);
                 }
             }
+            // Game watch: a rebuilt binary (or edited Godot scene) means the
+            // running window shows a stale frame — re-capture it. Only while
+            // a window was actually captured once; grabbing a game that is
+            // not running just produces errors.
+            Target::Game { run, .. } => {
+                let changed = if run.is_dir() {
+                    preview::changed_since(run, since)
+                } else {
+                    preview::path_changed_since(run, since)
+                };
+                if changed && self.shot.is_some() {
+                    self.refresh(ctx);
+                }
+            }
+            // Android watch: a rebuilt APK is worth a fresh screen grab.
+            Target::Android { apk: Some(apk) } => {
+                if preview::path_changed_since(apk, since) && self.device.is_some() {
+                    self.refresh(ctx);
+                }
+            }
             _ => {}
         }
     }
@@ -282,10 +370,22 @@ impl PreviewState {
 // ---------------------------------------------------------------------------
 
 /// Draw the Preview tab. `root` is the file-tree root (the project).
-pub fn show(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PreviewState, root: &Path) {
+/// Returns an action for the app to apply: deliver a capture to the agent.
+pub fn show(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    state: &mut PreviewState,
+    root: &Path,
+) -> Option<PreviewAction> {
     state.rescan(root);
     state.tick(ctx);
     state.poll(ctx);
+
+    // An automatic capture (auto-send) outranks everything: deliver it now.
+    if let Some(action) = state.take_pending() {
+        return Some(action);
+    }
+    let mut action: Option<PreviewAction> = None;
 
     // ---- toolbar & segmented artifact selector ----------------------------
     ui.horizontal_wrapped(|ui| {
@@ -307,6 +407,31 @@ pub fn show(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PreviewState, ro
         .clicked()
         {
             state.auto = !state.auto;
+        }
+        if crate::ui::clickable_pill(
+            ui,
+            if state.auto_send {
+                "✓ Auto-send"
+            } else {
+                "Auto-send"
+            },
+            theme_accent(),
+            state.auto_send,
+        )
+        .on_hover_text(
+            "Attach every new capture to the composer and send it to the agent immediately",
+        )
+        .clicked()
+        {
+            state.auto_send = !state.auto_send;
+        }
+        if let Some(frame) = state.history.last() {
+            if crate::ui::ghost_button(ui, "⇥ Attach last")
+                .on_hover_text("Attach the latest capture to the composer for the next message")
+                .clicked()
+            {
+                action = Some(PreviewAction::Attach(frame.path.clone()));
+            }
         }
         if crate::ui::ghost_button(ui, "↻ Rescan")
             .on_hover_text("Re-scan workspace for web, APK, or game targets")
@@ -429,6 +554,29 @@ pub fn show(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PreviewState, ro
     });
     ui.add_space(6.0);
 
+    // ---- engine hint ---------------------------------------------------------
+    let hints = preview::engine_hint(root);
+    if !hints.is_empty() {
+        crate::ui::section_card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("detected").small().color(theme_dim()));
+                for (engine, skills) in &hints {
+                    ui.label(
+                        egui::RichText::new(format!("{engine} → {}", skills.join(", "))).small(),
+                    );
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "pin these workflows in All Skills → Game Dev so the agent loads them",
+                )
+                .small()
+                .weak(),
+            );
+        });
+        ui.add_space(6.0);
+    }
+
     // ---- status ------------------------------------------------------------
     if let Some(err) = &state.error {
         ui.colored_label(theme_danger(), err);
@@ -443,11 +591,70 @@ pub fn show(ui: &mut egui::Ui, ctx: &egui::Context, state: &mut PreviewState, ro
             empty_state(ui, ctx, state, root);
         });
     }
+
+    // ---- capture actions & history ------------------------------------------
+    if let Some(frame) = state.history.last().cloned() {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if crate::ui::ghost_button(ui, "⇥ Send to agent")
+                .on_hover_text("Attach this capture and send it to the agent right away")
+                .clicked()
+            {
+                action = Some(PreviewAction::Send(frame.path.clone()));
+            }
+            if crate::ui::ghost_button(ui, "＋ Attach")
+                .on_hover_text("Attach this capture to the composer without sending")
+                .clicked()
+            {
+                action = Some(PreviewAction::Attach(frame.path.clone()));
+            }
+            if state.prev_shot.is_some() {
+                let label = if state.compare {
+                    "◫ Compare: on"
+                } else {
+                    "◫ Compare"
+                };
+                if crate::ui::clickable_pill(ui, label, theme_accent(), state.compare)
+                    .on_hover_text("Show the previous capture next to this one")
+                    .clicked()
+                {
+                    state.compare = !state.compare;
+                }
+            }
+        });
+        // The strip: every capture this session, oldest first.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(egui::RichText::new("captures").small().weak());
+            for frame in &state.history {
+                if crate::ui::ghost_button(ui, &frame.label)
+                    .on_hover_text(frame.path.display().to_string())
+                    .clicked()
+                {
+                    action = Some(PreviewAction::Attach(frame.path.clone()));
+                }
+            }
+        });
+    }
+    action
 }
 
 /// Aspect-correct placement of the captured frame inside the panel.
 fn paint_shot(ui: &mut egui::Ui, state: &PreviewState) {
     let Some(tex) = &state.shot else { return };
+    if state.compare {
+        if let Some(prev) = &state.prev_shot {
+            paint_compare(
+                ui,
+                prev,
+                &state.prev_size,
+                tex,
+                &state.shot_size,
+                state.shot_at,
+            );
+            return;
+        }
+    }
     let (nw, nh) = (state.shot_size[0].max(1.0), state.shot_size[1].max(1.0));
     let avail = ui.available_size_before_wrap();
     let scale = (avail.x / nw).min(avail.y.max(200.0) / nh);
@@ -474,6 +681,48 @@ fn paint_shot(ui: &mut egui::Ui, state: &PreviewState) {
             );
         });
     }
+}
+
+/// Previous vs current, side by side, each fit into half the width.
+fn paint_compare(
+    ui: &mut egui::Ui,
+    prev: &egui::TextureHandle,
+    prev_size: &[f32; 2],
+    current: &egui::TextureHandle,
+    current_size: &[f32; 2],
+    current_at: Option<Instant>,
+) {
+    let half = (ui.available_width() - 8.0) / 2.0;
+    ui.columns(2, |cols| {
+        for (col, (tex, size, caption)) in cols
+            .iter_mut()
+            .zip([
+                (prev, prev_size, "previous".to_string()),
+                (
+                    current,
+                    current_size,
+                    match current_at {
+                        Some(at) => format!("current · {}s ago", at.elapsed().as_secs()),
+                        None => "current".to_string(),
+                    },
+                ),
+            ])
+        {
+            let (nw, nh) = (size[0].max(1.0), size[1].max(1.0));
+            let avail = col.available_size_before_wrap();
+            let scale = (half / nw).min(avail.y.max(120.0) / nh);
+            let scale = if scale.is_finite() && scale > 0.0 {
+                scale.min(2.0)
+            } else {
+                1.0
+            };
+            let draw = egui::vec2(nw * scale, nh * scale);
+            let (rect, _) = col.allocate_exact_size(draw, egui::Sense::hover());
+            col.painter().rect_filled(rect, 6.0, egui::Color32::BLACK);
+            col.put(rect, egui::Image::new((tex.id(), draw)).rounding(6.0));
+            col.label(egui::RichText::new(caption).small().weak());
+        }
+    });
 }
 
 /// No picture yet: explain what will appear and why it is missing.
@@ -724,5 +973,34 @@ mod tests {
         s.rescan(&dir);
         assert_eq!(s.generation, first, "rescanning the same root resets state");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_delivery_starts_off_and_pending_starts_empty() {
+        let mut s = PreviewState::new();
+        assert!(!s.auto_send, "auto-send is opt-in");
+        assert!(!s.compare, "compare starts off");
+        assert!(s.history.is_empty());
+        assert!(s.take_pending().is_none());
+    }
+
+    #[test]
+    fn history_is_capped_and_auto_send_queues_the_latest() {
+        let mut s = PreviewState::new();
+        for i in 0..(HISTORY_CAP + 3) {
+            s.record_capture(PathBuf::from(format!("/tmp/cap-{i}.png")), format!("{i}"));
+        }
+        assert_eq!(s.history.len(), HISTORY_CAP, "oldest captures fall off");
+        assert_eq!(s.history[0].path, PathBuf::from("/tmp/cap-3.png"));
+        assert!(s.take_pending().is_none(), "auto-send off: nothing queued");
+
+        s.auto_send = true;
+        s.record_capture(PathBuf::from("/tmp/cap-late.png"), "late".into());
+        assert_eq!(
+            s.take_pending(),
+            Some(PreviewAction::Send(PathBuf::from("/tmp/cap-late.png"))),
+            "auto-send queues the newest capture exactly once"
+        );
+        assert!(s.take_pending().is_none(), "the action is consumed");
     }
 }
