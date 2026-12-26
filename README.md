@@ -26,3 +26,32 @@ The app can reuse Aura provider credentials, CLI sessions, MCP integrations and 
 ## Development
 
 Run `cargo run --locked --bin zeroframe` from this checkout. Run `cargo test --workspace --locked -- --test-threads=1` for the standard suite. Several tests start local servers. Tests that need live providers or the Aura engine are opt-in.
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets
+cargo test --workspace --locked -- --test-threads=1
+```
+
+## Architecture
+
+The Cargo workspace is split into two crates:
+
+| Crate | Purpose |
+|---|---|
+| `crates/harness-core` | GUI-free core: agent loop, model providers, routing targets, config, key pool, MCP, sessions, memory, skills, cron, voice, and tools |
+| `crates/harness-app` | Native Rust desktop UI (`egui`/`eframe`): chat, editor, terminal, planner, previews, channels hub, and launcher |
+
+### Configuration & API keys
+
+Copy `.env.example` to `.env` (or configure providers in **Models** inside the app). Local backends (`OLLAMA_BASE_URL`, `LMSTUDIO_BASE_URL`) work without an API key.
+
+### Note on `package.json`
+
+The root `package.json` contains `@codepawlhq/crucible` as a companion CLI/tooling dependency alongside the Rust workspace. It is not required to compile or run the `zeroframe` Rust binary.
+
+### CI & Containers
+
+- `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy`, `cargo test --workspace --locked`, and `rustsec/audit-check` on pushes and PRs.
+- `.github/dependabot.yml` tracks weekly updates for Cargo, npm, and GitHub Actions.
+- `Dockerfile` provides a reproducible Linux build/test environment with the required X11/Wayland/OpenSSL system libraries.
