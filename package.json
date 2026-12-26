@@ -1,5 +1,5 @@
 {
   "dependencies": {
-    "@codepawlhq/crucible": "^0.22.0"
+    "@codepawlhq/crucible": "^0.32.1"
   }
 }
