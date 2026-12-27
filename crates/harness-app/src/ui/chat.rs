@@ -120,11 +120,15 @@ pub fn show(ui: &mut Ui, state: &mut ChatState<'_>) -> Option<ChatAction> {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             crate::ui::drag_select_autoscroll(ui);
-            let avail = ui.available_width();
+            let scroll_gutter = ui.spacing().scroll.bar_width
+                + ui.spacing().scroll.bar_inner_margin
+                + ui.spacing().scroll.bar_outer_margin;
+            let avail = (ui.available_width() - scroll_gutter).max(1.0);
             let col_w = avail.min(860.0);
             let side = ((avail - col_w) * 0.5).max(0.0);
 
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 if side > 0.5 {
                     ui.add_space(side);
                 }
@@ -132,6 +136,7 @@ pub fn show(ui: &mut Ui, state: &mut ChatState<'_>) -> Option<ChatAction> {
                     egui::vec2(col_w, 0.0),
                     Layout::top_down(Align::Min),
                     |ui| {
+                        ui.set_max_width(col_w);
                         let mut clip = ui.clip_rect();
                         clip.min.x = clip.min.x.max(ui.max_rect().min.x);
                         clip.max.x = clip.max.x.min(ui.max_rect().max.x);
@@ -196,17 +201,24 @@ fn render_notes(ui: &mut Ui, notes: &[crate::commands::CommandNote]) {
             .rounding(egui::Rounding::same(6.0))
             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
-                ui.label(RichText::new(&note.title).strong().color(if note.error {
-                    theme::danger()
-                } else {
-                    theme::accent()
-                }));
-                for line in &note.lines {
-                    ui.label(RichText::new(line).monospace().color(if note.error {
+                ui.set_max_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(RichText::new(&note.title).strong().color(if note.error {
                         theme::danger()
                     } else {
-                        theme::text()
-                    }));
+                        theme::accent()
+                    }))
+                    .wrap(),
+                );
+                for line in &note.lines {
+                    ui.add(
+                        egui::Label::new(RichText::new(line).monospace().color(if note.error {
+                            theme::danger()
+                        } else {
+                            theme::text()
+                        }))
+                        .wrap(),
+                    );
                 }
             });
     }
@@ -647,7 +659,9 @@ fn render_message(
                 .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                 .rounding(egui::Rounding::same(10.0))
                 .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
+                    let inner_w = ui.available_width();
+                    ui.set_min_width(inner_w);
+                    ui.set_max_width(inner_w);
                     ui.horizontal(|ui| {
                         crate::ui::pill_badge(ui, "YOU", theme::accent());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1027,7 +1041,11 @@ fn reasoning_block(ui: &mut Ui, text: &str, secs: Option<f32>) {
             .rounding(egui::Rounding::same(6.0))
             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
-                ui.label(RichText::new(text).color(theme::dim()).italics().size(12.2));
+                ui.set_max_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(RichText::new(text).color(theme::dim()).italics().size(12.2))
+                        .wrap(),
+                );
             });
     });
 }

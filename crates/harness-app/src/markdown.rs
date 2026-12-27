@@ -7,8 +7,10 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 /// Render `text` as CommonMark into `ui`, reusing `cache` across frames.
 pub fn show(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
-    let mut clip = ui.clip_rect();
-    clip.max.x = clip.max.x.min(ui.available_rect_before_wrap().max.x);
+    // Keep the full clip rect so long wrapped lines are not cut off on the
+    // right edge of the bubble. `CommonMarkViewer` already wraps text to the
+    // available width, so narrowing the clip here only truncates long answers.
+    let clip = ui.clip_rect();
     ui.scope(|ui| {
         ui.set_clip_rect(clip);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
