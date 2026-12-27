@@ -636,6 +636,7 @@ pub async fn run(input: LoopInput, events: mpsc::Sender<LoopEvent>) -> Result<()
     let mut round: usize = 0;
     let mut rep_retries: usize = 0;
     let mut unparsed_nudges: usize = 0;
+    let mut strip_images = false;
     loop {
         if sub_depth > 0 && round >= MAX_SUBAGENT_ROUNDS {
             let final_note = "Subagent round limit reached; returning collected findings.".to_string();
@@ -659,7 +660,8 @@ pub async fn run(input: LoopInput, events: mpsc::Sender<LoopEvent>) -> Result<()
             calls,
             finish_reason,
             repetition_tripped,
-        } = stream_round_with_retry(&http, &api_key, &wire, &opts, &events).await?;
+        } = stream_round_with_retry(&http, &api_key, &wire, &opts, &events, &mut strip_images)
+            .await?;
 
         let wants_tools =
             !repetition_tripped && (finish_reason.as_deref() == Some("tool_calls") || !calls.is_empty());
@@ -880,17 +882,78 @@ struct StreamRoundOutcome {
     repetition_tripped: bool,
 }
 
+fn messages_have_images(msgs: &[Message]) -> bool {
+    msgs.iter().any(|m| !m.images.is_empty())
+}
+
+fn strip_images_from_messages(msgs: &[Message]) -> Vec<Message> {
+    msgs.iter()
+        .map(|m| {
+            if m.images.is_empty() {
+                return m.clone();
+            }
+            let count = m.images.len();
+            let note = if count == 1 {
+                "[image omitted: endpoint does not support image input]".to_string()
+            } else {
+                format!("[{count} images omitted: endpoint does not support image input]")
+            };
+            let mut copy = m.clone();
+            copy.images.clear();
+            if copy.content.trim().is_empty() {
+                copy.content = note;
+            } else {
+                copy.content.push_str("\n\n");
+                copy.content.push_str(&note);
+            }
+            copy
+        })
+        .collect()
+}
+
+fn is_image_unsupported_error(err: &Error) -> bool {
+    let (status, msg) = match err {
+        Error::Api { status, message } => (*status, message.to_ascii_lowercase()),
+        _ => return false,
+    };
+    if !matches!(status, 0 | 400 | 404 | 415 | 422) {
+        return false;
+    }
+    msg.contains("no endpoints found that support image")
+        || msg.contains("filter by image support")
+        || msg.contains("image input")
+        || msg.contains("does not support image")
+        || msg.contains("doesn't support image")
+        || msg.contains("not support image")
+        || msg.contains("images are not supported")
+        || (msg.contains("image_url")
+            && (msg.contains("unsupported")
+                || msg.contains("not support")
+                || msg.contains("invalid")
+                || msg.contains("unknown")))
+        || (msg.contains("multimodal")
+            && (msg.contains("unsupported") || msg.contains("not support")))
+        || (msg.contains("vision")
+            && (msg.contains("unsupported") || msg.contains("not support")))
+}
+
 async fn stream_round_with_retry(
     http: &reqwest::Client,
     api_key: &str,
     wire: &[Message],
     opts: &ChatOptions,
     events: &mpsc::Sender<LoopEvent>,
+    strip_images: &mut bool,
 ) -> Result<StreamRoundOutcome> {
     let (pool_env, candidates) =
         crate::keypool::ordered_candidates_for_model(opts.model_name.as_deref(), api_key);
     let total_candidates = candidates.len().max(1);
     let backoffs_ms = [700u64, 1500u64];
+    let mut active_wire = if *strip_images && messages_have_images(wire) {
+        strip_images_from_messages(wire)
+    } else {
+        wire.to_vec()
+    };
 
     for (key_idx, (candidate_env, _slot_label, candidate_key)) in candidates.iter().enumerate() {
         let mut active_opts = opts.clone();
@@ -906,11 +969,12 @@ async fn stream_round_with_retry(
             });
         }
 
-        for attempt in 0..=backoffs_ms.len() {
+        let mut attempt = 0usize;
+        loop {
             let mut stream = stream_chat(
                 http.clone(),
                 candidate_key,
-                wire.to_vec(),
+                active_wire.clone(),
                 active_opts.clone(),
             );
             let mut answer = String::new();
@@ -974,6 +1038,15 @@ async fn stream_round_with_retry(
                 let mut daily_exhausted = false;
 
                 if nothing_emitted {
+                    if !*strip_images
+                        && messages_have_images(&active_wire)
+                        && is_image_unsupported_error(&e)
+                    {
+                        active_wire = strip_images_from_messages(&active_wire);
+                        *strip_images = true;
+                        continue;
+                    }
+
                     let target_env = if !candidate_env.trim().is_empty() {
                         Some(candidate_env.as_str())
                     } else {
@@ -1002,6 +1075,7 @@ async fn stream_round_with_retry(
                         && is_retryable_stream_error(&e)
                     {
                         let wait_ms = retry_delay_hint_ms(&e).unwrap_or(backoffs_ms[attempt]);
+                        attempt += 1;
                         tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
                         continue;
                     }
@@ -1769,5 +1843,62 @@ mod tests {
         assert!(!looks_like_unparsed_tool_call(
             "I updated `src/main.rs` and ran the tests."
         ));
+    }
+
+    #[test]
+    fn image_unsupported_error_detection_and_stripping() {
+        let openrouter_404 = Error::Api {
+            status: 404,
+            message: r#"{"error":{"message":"No endpoints found that support image input","code":404,"metadata":{"routing_funnel":[{"step":"Initial Endpoints","endpoint_count":1}],"failed_routing_step":"Filter by Image Support"}}}"#.into(),
+        };
+        assert!(is_image_unsupported_error(&openrouter_404));
+
+        let bad_req = Error::Api {
+            status: 400,
+            message: "This model does not support image_url content".into(),
+        };
+        assert!(is_image_unsupported_error(&bad_req));
+
+        let unrelated_404 = Error::Api {
+            status: 404,
+            message: "Model not found".into(),
+        };
+        assert!(!is_image_unsupported_error(&unrelated_404));
+
+        let rate_limit = Error::Api {
+            status: 429,
+            message: "Rate limit exceeded for image input".into(),
+        };
+        assert!(!is_image_unsupported_error(&rate_limit));
+
+        let mut with_text = Message::user("what is this?");
+        with_text.images.push(crate::api::ImagePart {
+            mime: "image/png".into(),
+            data: "AAAA".into(),
+        });
+        let mut image_only = Message::user("");
+        image_only.images.push(crate::api::ImagePart {
+            mime: "image/png".into(),
+            data: "BBBB".into(),
+        });
+        image_only.images.push(crate::api::ImagePart {
+            mime: "image/png".into(),
+            data: "CCCC".into(),
+        });
+        let plain = Message::user("keep me untouched");
+
+        let msgs = vec![with_text, image_only, plain];
+        assert!(messages_have_images(&msgs));
+        let stripped = strip_images_from_messages(&msgs);
+        assert!(!messages_have_images(&stripped));
+        assert_eq!(
+            stripped[0].content,
+            "what is this?\n\n[image omitted: endpoint does not support image input]"
+        );
+        assert_eq!(
+            stripped[1].content,
+            "[2 images omitted: endpoint does not support image input]"
+        );
+        assert_eq!(stripped[2].content, "keep me untouched");
     }
 }

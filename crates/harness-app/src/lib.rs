@@ -2299,15 +2299,6 @@ impl App {
 
         let mut text = self.draft.trim().to_string();
         let images = attach::image_parts(&self.attachments);
-        if !images.is_empty() {
-            let model_id = self.current_model_id();
-            if !harness_core::models::supports_images(&model_id) {
-                self.error = Some(format!(
-                    "{model_id} can't read images — switch to a vision model in Model, or remove the image"
-                ));
-                return;
-            }
-        }
         if !self.attachments.is_empty() {
             text.push_str(&attach::render_into_prompt(&self.attachments));
         }
@@ -3269,13 +3260,6 @@ impl App {
     fn remove_attachment(&mut self, i: usize) {
         if i < self.attachments.len() {
             self.attachments.remove(i);
-        }
-        if !self.attachments.iter().any(|a| a.is_image()) {
-            if let Some(err) = &self.error {
-                if err.contains("can't read images") {
-                    self.error = None;
-                }
-            }
         }
     }
 

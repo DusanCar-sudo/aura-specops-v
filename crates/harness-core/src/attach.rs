@@ -2,8 +2,9 @@
 //! context.
 //!
 //! Text rides in the prompt as a fenced block. Images are carried separately
-//! as base64 content parts and only reach providers/models that accept them
-//! (see [`crate::models::supports_images`]).
+//! as base64 content parts and sent through to the provider; if an endpoint
+//! rejects image input, the agent loop strips them to text placeholders and
+//! retries automatically.
 
 use crate::api::ImagePart;
 use crate::error::{Error, Result};
